@@ -33,6 +33,12 @@ FIELDS = [
     ("OPENAI_API_KEY", "OpenAI API key", True,
      "Optional. From https://platform.openai.com/api-keys -- note that a "
      "ChatGPT Plus\n    subscription does NOT include API access."),
+    ("TELEGRAM_BOT_TOKEN", "Telegram bot token", True,
+     "Optional. From @BotFather in Telegram. See TELEGRAM.md."),
+    ("TELEGRAM_CHAT_ID", "Telegram chat id", False,
+     "Optional, and negative for groups. Leave blank for now if you don't\n"
+     "    know it -- `python telegram.py --discover` finds it once the token\n"
+     "    above is set."),
 ]
 
 
@@ -177,6 +183,27 @@ def verify() -> int:
         except translator.TranslationError as exc:
             print(f"FAILED\n    {exc}")
             failures += 1
+
+    # Telegram is optional, so an unset token is not a failure.
+    import telegram
+    token, chat = telegram.credentials()
+    if not token:
+        print("Telegram          ... not configured (optional)")
+        return failures
+
+    print("Telegram bot      ... ", end="", flush=True)
+    try:
+        me = telegram.whoami()
+        print(f"ok -- @{me.get('username', '?')}")
+    except telegram.TelegramError as exc:
+        print(f"FAILED\n    {exc}")
+        return failures + 1
+
+    if not chat:
+        print("Telegram chat id  ... not set")
+        print("    Run: python telegram.py --discover")
+    else:
+        print(f"Telegram chat id  ... {chat}")
 
     return failures
 

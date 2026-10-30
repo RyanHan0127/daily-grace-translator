@@ -179,6 +179,14 @@ def post(text: str, title: str = "", dry_run: bool = False) -> int:
     return len(parts)
 
 
+def whoami() -> dict:
+    """Identify the bot the token belongs to. Validates without posting."""
+    token, _ = credentials()
+    if not token:
+        raise TelegramError("TELEGRAM_BOT_TOKEN is not set.")
+    return _call("getMe", token)
+
+
 def discover() -> list[dict]:
     """List the chats the bot can currently see, for finding a group's id."""
     token, _ = credentials()
