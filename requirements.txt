@@ -1,0 +1,7 @@
+# Only needed for the AI translation backends -- autotranslate.py, and the web
+# app when an LLM key is present in .env. Everything else in this project is
+# Python standard library and needs nothing installed.
+#
+# You only need the one matching the key you have. Installing both is harmless.
+anthropic>=1.0
+openai>=1.50

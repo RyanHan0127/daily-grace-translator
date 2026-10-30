@@ -1,0 +1,129 @@
+"""The autonomous job: fetch, translate, and mail the devotional to yourself.
+
+    python autotranslate.py                 # the real thing
+    python autotranslate.py --dry-run       # translate and print, send nothing
+    python autotranslate.py --force         # resend even if already delivered
+    python autotranslate.py -l Korean
+
+Designed to run unattended on a schedule (see .github/workflows/), so it is
+built to be safe to run far more often than the devotional arrives:
+
+  * It checks for an earlier delivery BEFORE translating, so repeat runs cost
+    nothing -- no API call, no tokens.
+  * The check reads the mailbox rather than a state file, so there is nothing
+    to keep in sync, and a failed send simply retries on the next run.
+  * It never prints the devotional unless asked, so scheduled logs stay free
+    of content.
+
+Credentials come from the environment (or a local .env):
+
+    GMAIL_ADDRESS, GMAIL_APP_PASSWORD   required
+    ANTHROPIC_API_KEY or OPENAI_API_KEY recommended -- either one works
+    TARGET_LANGUAGE                     defaults to Russian
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+import daily_grace
+import fetch_daily_grace as fetcher
+import mailer
+import store
+import translate as translator
+from fetch_daily_grace import FetchError
+
+
+def log(message: str) -> None:
+    print(message, flush=True)
+
+
+def run(language: str, dry_run: bool, force: bool, show: bool) -> int:
+    code = translator.normalize_lang(language)
+
+    # 1. What is the newest devotional?
+    messages = fetcher.fetch_messages(1)
+    message = messages[0]
+    date_label = message["date_label"]
+    log(f"newest devotional : {date_label}")
+
+    # 2. Already delivered? Check before spending anything on translation.
+    if not force:
+        if mailer.already_sent(date_label):
+            log("already delivered: nothing to do")
+            return 0
+    log("not yet delivered : continuing")
+
+    # 3. Strip it back to the devotional itself.
+    cleaned = daily_grace.strip_boilerplate(message["body"])
+    source_blocks = len(daily_grace.split_blocks(cleaned))
+    log(f"cleaned           : {len(cleaned)} chars, {source_blocks} paragraphs")
+    if len(cleaned) < 500:
+        log("warning           : that is suspiciously short; the email template "
+            "may have changed")
+
+    # 4. Translate, reusing an earlier translation if one exists.
+    digest = store.fingerprint(cleaned)
+    translated = store.read(date_label, code, digest)
+    if translated:
+        backend = "cached"
+    else:
+        translated, backend = translator.translate(cleaned, code)
+        store.write(date_label, code, translated, digest)
+    log(f"translated        : -> {code} via {backend}")
+
+    out_blocks = len(daily_grace.split_blocks(translated))
+    if out_blocks != source_blocks:
+        log(f"warning           : {source_blocks} paragraphs in, {out_blocks} out "
+            "-- the reading view will fall back to plain paragraphs")
+
+    # 5. Deliver.
+    parts = daily_grace.split_blocks(cleaned)
+    headings = daily_grace.heading_count(parts)
+    translated_parts = daily_grace.split_blocks(translated)
+    title = ""
+    if headings == 4 and len(translated_parts) == len(parts):
+        title = translated_parts[3]
+    if not title:
+        subject = message.get("subject", "")
+        _, sep, tail = subject.partition(":")
+        title = (tail if sep else subject).strip()
+
+    subject = mailer.send(translated, title, date_label, code, dry_run=dry_run)
+    log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
+
+    if show or dry_run:
+        log("")
+        log(translated)
+
+    return 0
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-l", "--language",
+                        default=os.environ.get("TARGET_LANGUAGE") or "Russian")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Translate and print, but send no email.")
+    parser.add_argument("--force", action="store_true",
+                        help="Send even if this date was already delivered.")
+    parser.add_argument("--show", action="store_true",
+                        help="Print the translation as well as sending it.")
+    args = parser.parse_args()
+
+    try:
+        return run(args.language, args.dry_run, args.force, args.show)
+    except FetchError as exc:
+        log(f"ERROR: {exc}")
+        return 1
+    except translator.TranslationError as exc:
+        log(f"ERROR: translation failed: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

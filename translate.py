@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -152,9 +153,189 @@ def translate_free(text: str, target: str, source: str) -> str:
     return "".join(segments)
 
 
+# ---------------------------------------------------------------------------
+# LLM backends
+#
+# Google Translate is fast and free but makes the same mistakes every time on
+# this material: it numbers the Psalms the English way (Russian Bibles run one
+# behind from Psalm 10), drifts between formal and informal address inside a
+# paragraph, and renders "devotional" as "prayer". A model given the rules
+# below does not.
+# ---------------------------------------------------------------------------
+
+LANGUAGE_NAMES = {
+    "ru": "Russian", "ko": "Korean", "es": "Spanish", "zh-CN": "Simplified Chinese",
+    "zh-TW": "Traditional Chinese", "ja": "Japanese", "fr": "French",
+    "de": "German", "pt": "Portuguese", "id": "Indonesian", "tl": "Tagalog",
+    "vi": "Vietnamese", "th": "Thai", "hi": "Hindi", "ar": "Arabic",
+    "it": "Italian", "pl": "Polish", "uk": "Ukrainian", "en": "English",
+}
+
+TRANSLATION_BRIEF = """You are translating a Christian daily devotional from English into {language}.
+
+Follow these rules exactly:
+
+1. Translate the entire text. Never summarize, omit, abridge, or add any
+   commentary of your own.
+2. Preserve the structure exactly. Paragraphs are separated by one blank line.
+   Return the same number of paragraphs, in the same order, separated the same
+   way. Never merge or split paragraphs.
+3. Scripture references must use the conventional book names and versification
+   of the standard Bible in the target language. For Russian that means the
+   Synodal text: "Hebrews" is "Евреям", "Mark" is "От Марка", and the Psalms
+   are numbered differently -- English "Psalm 103" is "Псалом 102".
+4. Render quoted verses in the register that language's traditional Bible uses.
+   Translate the sense faithfully; never substitute a different passage.
+5. Use one consistent form of address throughout. Do not alternate between
+   formal and informal within the text.
+6. Leave the titles of English-language books untranslated, so they can still
+   be searched for.
+7. Keep the warm, pastoral tone of the original. Do not make it clinical.
+8. Reply with the translation and nothing else: no preamble, no notes, no
+   markdown fences, no explanation.
+"""
+
+DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+DEFAULT_OPENAI_MODEL = "gpt-4o"
+
+
+def language_name(code: str) -> str:
+    return LANGUAGE_NAMES.get(code, code)
+
+
+def translate_claude(text: str, target: str, api_key: str,
+                     model: str | None = None,
+                     effort: str | None = None) -> str:
+    """Translate via the Anthropic API. Requires `pip install anthropic`."""
+    try:
+        import anthropic
+    except ImportError:
+        raise TranslationError(
+            "The anthropic package is not installed. Run: pip install anthropic"
+        )
+
+    model = model or os.environ.get("CLAUDE_MODEL", "").strip() or DEFAULT_CLAUDE_MODEL
+    effort = effort or os.environ.get("CLAUDE_EFFORT", "").strip() or "medium"
+
+    client = anthropic.Anthropic(api_key=api_key)
+    try:
+        # Server-side fallback: if a safety classifier declines the request,
+        # the API re-runs it on another model inside the same call rather than
+        # returning nothing.
+        response = client.beta.messages.create(
+            model=model,
+            max_tokens=16000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": effort},
+            system=TRANSLATION_BRIEF.format(language=language_name(target)),
+            messages=[{"role": "user", "content": text}],
+        )
+    except anthropic.AuthenticationError:
+        raise TranslationError("Anthropic rejected the API key.")
+    except anthropic.NotFoundError:
+        raise TranslationError(
+            f"Anthropic has no model named {model!r}. Set CLAUDE_MODEL to one "
+            "your account can use."
+        )
+    except anthropic.APIStatusError as exc:
+        raise TranslationError(f"Anthropic API error {exc.status_code}: {exc.message}")
+    except anthropic.APIConnectionError as exc:
+        raise TranslationError(f"Could not reach the Anthropic API: {exc}")
+
+    if response.stop_reason == "refusal":
+        detail = getattr(response.stop_details, "explanation", "") or ""
+        raise TranslationError(f"The model declined to translate this. {detail}".strip())
+    if response.stop_reason == "max_tokens":
+        raise TranslationError("The translation was cut off at max_tokens.")
+
+    out = "".join(b.text for b in response.content if b.type == "text").strip()
+    if not out:
+        raise TranslationError("Anthropic returned an empty translation.")
+    return out
+
+
+def translate_openai(text: str, target: str, api_key: str,
+                     model: str | None = None) -> str:
+    """Translate via the OpenAI API. Requires `pip install openai`."""
+    try:
+        from openai import OpenAI
+        import openai as openai_pkg
+    except ImportError:
+        raise TranslationError(
+            "The openai package is not installed. Run: pip install openai"
+        )
+
+    model = model or os.environ.get("OPENAI_MODEL", "").strip() or DEFAULT_OPENAI_MODEL
+
+    client = OpenAI(api_key=api_key)
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system",
+                 "content": TRANSLATION_BRIEF.format(language=language_name(target))},
+                {"role": "user", "content": text},
+            ],
+        )
+    except openai_pkg.AuthenticationError:
+        raise TranslationError("OpenAI rejected the API key.")
+    except openai_pkg.NotFoundError:
+        raise TranslationError(
+            f"OpenAI has no model named {model!r}. Set OPENAI_MODEL to one your "
+            "account can use."
+        )
+    except openai_pkg.APIStatusError as exc:
+        raise TranslationError(f"OpenAI API error {exc.status_code}: {exc.message}")
+    except openai_pkg.APIConnectionError as exc:
+        raise TranslationError(f"Could not reach the OpenAI API: {exc}")
+
+    out = (response.choices[0].message.content or "").strip()
+    if not out:
+        raise TranslationError("OpenAI returned an empty translation.")
+    return out
+
+
+def pick_backend() -> tuple[str, str]:
+    """Decide which translator to use. Returns (backend_name, key).
+
+    Priority: an explicit TRANSLATOR setting, then whichever LLM key exists,
+    then Google. This is what lets the same code run with either Claude or
+    ChatGPT credentials -- whoever has a key, that's the one that gets used.
+    """
+    forced = os.environ.get("TRANSLATOR", "").strip().lower()
+    claude = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    google = os.environ.get("GOOGLE_TRANSLATE_API_KEY", "").strip()
+
+    if forced in ("claude", "anthropic"):
+        if not claude:
+            raise TranslationError("TRANSLATOR=claude but ANTHROPIC_API_KEY is not set.")
+        return "claude", claude
+    if forced in ("openai", "chatgpt", "gpt"):
+        if not openai_key:
+            raise TranslationError("TRANSLATOR=openai but OPENAI_API_KEY is not set.")
+        return "openai", openai_key
+    if forced in ("google", "free"):
+        return ("official", google) if google else ("free", "")
+
+    if claude:
+        return "claude", claude
+    if openai_key:
+        return "openai", openai_key
+    if google:
+        return "official", google
+    return "free", ""
+
+
 def translate(text: str, target: str, source: str = "en",
               api_key: str | None = None) -> tuple[str, str]:
-    """Translate `text`, returning (translated_text, backend_used)."""
+    """Translate `text`, returning (translated_text, backend_used).
+
+    `api_key` is the Google Cloud Translation key, kept for callers that pass
+    it explicitly. Claude and OpenAI keys are read from the environment, so
+    adding one to .env upgrades every entry point at once.
+    """
     target = normalize_lang(target)
     if not target:
         raise TranslationError("No target language given.")
@@ -164,15 +345,26 @@ def translate(text: str, target: str, source: str = "en",
     if target == normalize_lang(source):
         return text, "original"
 
-    backend = "official" if api_key else "free"
-    pieces = []
+    backend, key = pick_backend()
+    if backend == "official" and api_key:
+        key = api_key          # an explicitly passed Google key wins
+    elif backend == "free" and api_key:
+        backend, key = "official", api_key
 
+    # The LLM backends take the whole devotional in one request: paragraph
+    # structure and consistent register both depend on seeing all of it.
+    if backend == "claude":
+        return translate_claude(text, target, key), "claude"
+    if backend == "openai":
+        return translate_openai(text, target, key), "openai"
+
+    pieces = []
     for piece in chunk(text):
         if not piece.strip():
             pieces.append(piece)
             continue
-        if api_key:
-            pieces.append(translate_official(piece, target, source, api_key))
+        if backend == "official":
+            pieces.append(translate_official(piece, target, source, key))
         else:
             pieces.append(translate_free(piece, target, source))
 

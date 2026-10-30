@@ -1,0 +1,61 @@
+name: Daily Grace
+
+# Checks for a new devotional through the morning and mails the translation
+# to the mailbox it came from. Running often is cheap: the job looks for an
+# earlier delivery before it translates anything, so repeat runs do no work.
+on:
+  schedule:
+    # Every 30 minutes, 07:00-14:59 UTC. The devotional has been arriving
+    # around 09:30 UTC. Widen this if yours lands outside the window.
+    - cron: "*/30 7-14 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Translate and print, but send no email"
+        type: boolean
+        default: false
+      force:
+        description: "Send even if today was already delivered"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Never let two runs race to send the same morning's email.
+concurrency:
+  group: daily-grace
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install --quiet -r requirements.txt
+
+      - name: Fetch, translate and deliver
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TARGET_LANGUAGE: ${{ vars.TARGET_LANGUAGE || 'Russian' }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          # Passed through the environment rather than interpolated into the
+          # script, so a workflow input can never become shell.
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "$FORCE" = "true" ]; then ARGS="$ARGS --force"; fi
+          python autotranslate.py $ARGS

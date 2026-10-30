@@ -12,13 +12,16 @@ into a translator.
 flowchart LR
     G["Gmail<br/>IMAP, read-only"] --> S["Strip<br/>promos, notes, footers"]
     S --> R["Repair<br/>paragraph breaks"]
-    R --> T["Translate<br/>or pass through"]
+    R --> T["Translate<br/>Claude · ChatGPT · Google"]
     T --> O["Text file<br/>+ clipboard"]
+    T --> M["Your inbox<br/>automatically, each morning"]
     T <--> C[("Cached<br/>translations")]
 ```
 
-**No API keys. No paid services. No dependencies.** Every script is Python
-standard library only — there is nothing to `pip install`.
+**No API keys required, and nothing to install.** Every core script is Python
+standard library only. Supplying a Claude or OpenAI key is optional — it buys
+better translation and needs one package — but the whole thing works without
+one.
 
 ## What it does
 
@@ -36,6 +39,24 @@ standard library only — there is nothing to `pip install`.
   only tomorrow's devotional is translated.
 - **Never modifies your mailbox.** IMAP is opened read-only, so nothing is
   marked read, moved, or deleted.
+
+## Automatic delivery
+
+The app above still asks you to open it. [AUTOMATION.md](AUTOMATION.md) sets up
+the version that doesn't: a scheduled job that watches for the devotional and
+**mails the translation back to your own inbox**, so it is waiting on your
+phone before you open a laptop.
+
+It runs on GitHub Actions — free, always on, nothing running locally. Roughly
+every half hour through the morning it asks whether a new devotional has
+arrived and whether it has already been sent. If both answers are yes and no,
+it translates and delivers; otherwise it exits having done nothing.
+
+There is no state file. The job marks each message it sends with an
+`X-Daily-Grace: <date>` header and searches the mailbox for that marker before
+doing any work. That makes it idempotent — safe to run every twenty minutes,
+sends exactly once — and self-healing, because a failed send leaves no marker
+and the next run simply retries.
 
 ## Requirements
 
@@ -101,14 +122,21 @@ python3 daily_grace.py --fresh         # ignore the cache for today
 
 Google Translate does not know that English *Psalm 103* is *Псалом 102* in the
 Russian Synodal Bible, drifts between formal and informal address inside a
-paragraph, and renders "devotional" as *молитва* (prayer). Claude gets these
-right. All three entry points share one cache, so a day translated through
-Claude Code becomes the web app's copy for that day.
+paragraph, and renders "devotional" as *молитва* (prayer).
+
+Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env` and those problems go
+away everywhere at once — the web app, the terminal command, and the automatic
+job all pick it up, because the translator is chosen from the environment
+rather than wired into each entry point. Whichever key is present wins; set
+`TRANSLATOR` to force a particular one. All entry points share one cache.
 
 ## Project structure
 
 | File | Role |
 |---|---|
+| `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → mail. |
+| `mailer.py` | SMTP delivery and the dedup marker search. |
+| `.github/workflows/` | The schedule that runs the job. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The interface. |
 | `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text extraction. |
