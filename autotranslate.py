@@ -45,6 +45,24 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
         skip_telegram: bool = False) -> int:
     code = translator.normalize_lang(language)
 
+    # Load .env before inspecting any of it -- the checks below read settings
+    # that live there, and nothing has populated the environment yet.
+    fetcher.load_env()
+
+    # Refuse to run with every channel switched off. Otherwise the job would
+    # translate, deliver to nobody, and still record the day as done -- so
+    # the devotional would be lost silently, and turning a channel back on
+    # tomorrow would not recover today. Fail before spending anything.
+    telegram_off = skip_telegram or not telegram.configured()
+    if mailer.email_disabled() and telegram_off:
+        reason = ("--skip-telegram was passed" if skip_telegram
+                  else "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set")
+        raise FetchError(
+            "Nothing would be delivered: email is off (DELIVER_TO=none) and "
+            f"Telegram is unavailable ({reason}). Set a Telegram chat id, or "
+            "put an address back in DELIVER_TO."
+        )
+
     # 1. What is the newest devotional?
     messages = fetcher.fetch_messages(1)
     message = messages[0]
