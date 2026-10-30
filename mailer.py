@@ -14,10 +14,12 @@ tries again. No state file to keep in sync or corrupt.
 from __future__ import annotations
 
 import imaplib
+import os
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parseaddr
 
 import fetch_daily_grace as fetcher
 from fetch_daily_grace import FetchError
@@ -64,17 +66,46 @@ def already_sent(date_label: str) -> bool:
             pass
 
 
+def recipients(default: str) -> list[str]:
+    """Who gets the translation.
+
+    DELIVER_TO is a comma- or semicolon-separated list; unset means just the
+    mailbox the devotional came from. Addresses are validated here rather than
+    at send time, so a typo fails loudly before anything is translated instead
+    of quietly mailing a stranger every morning.
+    """
+    raw = os.environ.get("DELIVER_TO", "").strip()
+    if not raw:
+        return [default]
+
+    found: list[str] = []
+    for part in re.split(r"[,;]", raw):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        _, address = parseaddr(candidate)
+        if "@" not in address or address.startswith("@") or address.endswith("@"):
+            raise FetchError(
+                f"DELIVER_TO contains {candidate!r}, which is not an email address."
+            )
+        if address not in found:
+            found.append(address)
+
+    return found or [default]
+
+
 def send(body: str, title: str, date_label: str, code: str,
-         dry_run: bool = False) -> str:
-    """Mail `body` to the account that received the devotional."""
+         dry_run: bool = False) -> tuple[str, list[str]]:
+    """Mail `body` to everyone in DELIVER_TO (default: the mailbox itself)."""
     address, password = fetcher.load_env()
+    to = recipients(address)
 
     when = pretty_date(date_label, code)
     subject = f"{title} · {when}" if title else f"Daily Grace · {when}"
 
     message = EmailMessage()
     message["From"] = address
-    message["To"] = address
+    message["To"] = ", ".join(to)
     message["Subject"] = subject
     message["Date"] = formatdate(localtime=True)
     message["Message-ID"] = make_msgid(domain="daily-grace.local")
@@ -82,7 +113,7 @@ def send(body: str, title: str, date_label: str, code: str,
     message.set_content(body, subtype="plain", charset="utf-8")
 
     if dry_run:
-        return subject
+        return subject, to
 
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT,
@@ -98,4 +129,4 @@ def send(body: str, title: str, date_label: str, code: str,
     except (smtplib.SMTPException, OSError) as exc:
         raise FetchError(f"Could not send the email: {exc}")
 
-    return subject
+    return subject, to
