@@ -5,9 +5,25 @@ name: Daily Grace
 # earlier delivery before it translates anything, so repeat runs do no work.
 on:
   schedule:
-    # Every 30 minutes, 07:00-14:59 UTC. The devotional has been arriving
-    # around 09:30 UTC. Widen this if yours lands outside the window.
-    - cron: "*/30 7-14 * * *"
+    # The devotional arrives at 09:32 UTC, to the minute, every day. The aim
+    # is to deliver the translation shortly after that and well before anyone
+    # is awake to read it -- 7am US Eastern is the deadline that matters.
+    #
+    # Cron here is UTC and takes no account of daylight saving, so a fixed
+    # local time would drift an hour twice a year. Targeting "just after it
+    # arrives" instead is correct in both regimes.
+    #
+    # Dense retries, because GitHub drops scheduled runs: on the first day
+    # this ran, thirteen consecutive slots were skipped and only the
+    # fourteenth fired. Minutes are off the hour, which GitHub recommends --
+    # the top of the hour is the most contended.
+    #
+    # Every 10 minutes, 09:05-11:55 UTC: the critical band. Delivery should
+    # land within minutes of 09:35 UTC (05:35 Eastern, 02:35 Pacific).
+    - cron: "5,15,25,35,45,55 9-11 * * *"
+    # Every 30 minutes, 12:05-14:35 UTC: safety net if the email is late or
+    # GitHub skips the whole band above.
+    - cron: "5,35 12-14 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
