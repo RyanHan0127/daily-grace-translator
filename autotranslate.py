@@ -112,10 +112,19 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
     else:
         log("telegram          : not configured, skipping")
 
-    subject, to = mailer.send(translated, title, date_label, code, dry_run=dry_run)
-    # Masked: logs are readable by anyone who can see the repository.
-    log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
-    log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
+    if mailer.email_disabled():
+        # Telegram is the delivery; the marker still has to be written or
+        # every run this morning would post the devotional again.
+        where = mailer.mark_delivered(date_label, title, dry_run=dry_run)
+        verb = "would record" if dry_run else "recorded"
+        log(f"email             : off (DELIVER_TO=none)")
+        log(f"marker            : {verb} in the {where!r} label")
+    else:
+        subject, to = mailer.send(translated, title, date_label, code,
+                                  dry_run=dry_run)
+        # Masked: logs are readable by anyone who can see the repository.
+        log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
+        log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
 
     if show or dry_run:
         log("")

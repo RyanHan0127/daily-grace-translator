@@ -48,7 +48,10 @@ the version that doesn't: a scheduled job that watches for the devotional and
 phone before you open a laptop.
 
 It can also post to a **Telegram group** — see [TELEGRAM.md](TELEGRAM.md) —
-so a family chat gets the devotional without anyone opening email at all.
+so a family chat gets the devotional without anyone opening email at all. Set
+`DELIVER_TO=none` and Telegram becomes the only delivery; the job then files
+its "already done today" record into a label in your own mailbox rather than
+sending anything.
 
 It runs on GitHub Actions — free, always on, nothing running locally. Every
 five minutes through the morning it asks whether a new devotional has arrived

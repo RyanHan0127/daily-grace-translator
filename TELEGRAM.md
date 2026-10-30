@@ -93,6 +93,25 @@ Look for `telegram : would post 1 message(s)`.
 
 ---
 
+## Turning email off
+
+Once the group is getting the devotional, the email is probably redundant.
+Set the recipient list to `none` -- in `.env` locally, and as the
+`DELIVER_TO` variable on GitHub:
+
+```
+DELIVER_TO=none
+```
+
+Telegram then becomes the only delivery.
+
+The job still has to know which days it has already done, or every run of the
+morning would post the devotional again -- sixteen copies in the family chat.
+With no sent email to serve as that record, it files a one-line note into a
+**Daily Grace** label in your own mailbox instead. Nothing is transmitted,
+nothing arrives in an inbox, and it is marked read on arrival. You can ignore
+the label entirely; deleting it only causes one duplicate post.
+
 ## How it behaves
 
 **Long devotionals are split.** Telegram caps a message at 4096 characters.
