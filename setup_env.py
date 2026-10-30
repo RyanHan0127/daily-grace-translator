@@ -158,7 +158,19 @@ def verify() -> int:
     print(f"Translator        ... {label}")
 
     if backend in ("claude", "openai"):
-        print(f"{label} reachable ... ", end="", flush=True)
+        # Check the package separately. Folding it into the call below reports
+        # a missing install as though the service were unreachable, which
+        # sends you looking at your key and your network instead of at pip.
+        package = "anthropic" if backend == "claude" else "openai"
+        print(f"{package} package     ... ", end="", flush=True)
+        try:
+            __import__(package)
+            print("installed")
+        except ImportError:
+            print(f"NOT INSTALLED\n    Run: pip install {package}")
+            return failures + 1
+
+        print(f"{label} translation ... ", end="", flush=True)
         try:
             out, _ = translator.translate("Grace and peace to you.", "ru")
             print(f"ok -- {len(out)} characters returned")

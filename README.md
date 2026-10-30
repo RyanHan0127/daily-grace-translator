@@ -100,6 +100,13 @@ python3 setup_env.py --check
 
 (Editing `.env` by hand works just as well — copy `.env.example` and fill it in.)
 
+If you set a Claude or OpenAI key, install the matching package once — the key
+alone is not enough, and the checker will tell you so:
+
+```bash
+pip install anthropic     # or: pip install openai
+```
+
 An App Password is a single-purpose 16-character key. It is not your Google
 password, it only grants mail access, and it can be revoked on its own at any
 time. `.env` is gitignored and never leaves your machine.
