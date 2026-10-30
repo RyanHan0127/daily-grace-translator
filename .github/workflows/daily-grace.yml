@@ -18,6 +18,10 @@ on:
         description: "Send even if today was already delivered"
         type: boolean
         default: false
+      deliver_to:
+        description: "Recipients for this run only, comma-separated. Blank uses the DELIVER_TO variable."
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -53,7 +57,10 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TARGET_LANGUAGE: ${{ vars.TARGET_LANGUAGE || 'Russian' }}
           # Comma-separated. Unset means just the mailbox it came from.
-          DELIVER_TO: ${{ vars.DELIVER_TO }}
+          # A manual run can override it for that run only -- useful for a
+          # test send to yourself without touching the variable. On scheduled
+          # runs `inputs` is empty, so this falls through to the variable.
+          DELIVER_TO: ${{ inputs.deliver_to || vars.DELIVER_TO }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           # Passed through the environment rather than interpolated into the
