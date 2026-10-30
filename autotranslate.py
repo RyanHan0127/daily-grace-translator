@@ -92,7 +92,8 @@ def run(language: str, dry_run: bool, force: bool, show: bool) -> int:
         title = (tail if sep else subject).strip()
 
     subject, to = mailer.send(translated, title, date_label, code, dry_run=dry_run)
-    log(f"recipients        : {', '.join(to)}")
+    # Masked: scheduled logs are public on a public repository.
+    log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
     log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
 
     if show or dry_run:

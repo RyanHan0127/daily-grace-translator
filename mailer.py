@@ -94,6 +94,21 @@ def recipients(default: str) -> list[str]:
     return found or [default]
 
 
+def mask(address: str) -> str:
+    """'someone@gmail.com' -> 's*****e@gmail.com'.
+
+    Scheduled runs log where the devotional went, and on a public repository
+    those logs are world-readable. Enough of the address to tell the
+    recipients apart, not enough to harvest.
+    """
+    local, _, domain = address.partition("@")
+    if not domain:
+        return "***"
+    if len(local) <= 2:
+        return f"{local[:1]}*@{domain}"
+    return f"{local[0]}{'*' * (len(local) - 2)}{local[-1]}@{domain}"
+
+
 def send(body: str, title: str, date_label: str, code: str,
          dry_run: bool = False) -> tuple[str, list[str]]:
     """Mail `body` to everyone in DELIVER_TO (default: the mailbox itself)."""
