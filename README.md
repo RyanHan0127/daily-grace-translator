@@ -83,7 +83,22 @@ Then create your credentials:
 
 1. Enable 2-Step Verification — <https://myaccount.google.com/signinoptions/two-step-verification>
 2. Create an App Password — <https://myaccount.google.com/apppasswords>
-3. Copy `.env.example` to `.env` and fill in both values
+3. Run the setup helper:
+
+```bash
+python3 setup_env.py
+```
+
+It prompts for each value, hides the secrets as you type them, writes `.env`
+for you, and then actually tries the credentials so you find out immediately
+whether they work. Nothing is echoed back and nothing reaches your shell
+history. To re-check later without changing anything:
+
+```bash
+python3 setup_env.py --check
+```
+
+(Editing `.env` by hand works just as well — copy `.env.example` and fill it in.)
 
 An App Password is a single-purpose 16-character key. It is not your Google
 password, it only grants mail access, and it can be revoked on its own at any
@@ -136,6 +151,7 @@ rather than wired into each entry point. Whichever key is present wins; set
 |---|---|
 | `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → mail. |
 | `mailer.py` | SMTP delivery and the dedup marker search. |
+| `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
 | `.github/workflows/` | The schedule that runs the job. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The interface. |
