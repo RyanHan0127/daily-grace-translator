@@ -56,8 +56,19 @@ Create an account, add a little credit, create a key.
 > surprise, use Claude instead — or skip this step entirely and the job falls
 > back to Google Translate, which is free and still removes the copy-pasting.
 
-Either way the cost is small: one devotional a day is a fraction of a cent to
-a few cents. A $5 top-up lasts a very long time.
+Either way the cost is small, and the model you pick matters more than the
+provider. On Claude, add a repository **variable** (not a secret) named
+`CLAUDE_MODEL` with the value `claude-haiku-5-5`:
+
+| Model | Roughly per month | What a $5 top-up buys |
+|---|---|---|
+| `claude-haiku-5-5` | $0.04 | years |
+| `claude-sonnet-5-5` | $0.80 | months |
+| `claude-opus-5-5` *(default)* | $1.60 | a few months |
+
+Haiku is plenty for this. Getting the Russian book names and a consistent form
+of address right is a matter of following instructions, not hard reasoning,
+and it handles both.
 
 ## 4. Add the secrets
 
