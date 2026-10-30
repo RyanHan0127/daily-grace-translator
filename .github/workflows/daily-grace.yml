@@ -79,6 +79,10 @@ jobs:
           # test send to yourself without touching the variable. On scheduled
           # runs `inputs` is empty, so this falls through to the variable.
           DELIVER_TO: ${{ inputs.deliver_to || vars.DELIVER_TO }}
+          # Posting to Telegram is optional: with either of these
+          # unset the devotional is still emailed.
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           # Passed through the environment rather than interpolated into the

@@ -47,10 +47,13 @@ the version that doesn't: a scheduled job that watches for the devotional and
 **mails the translation back to your own inbox**, so it is waiting on your
 phone before you open a laptop.
 
-It runs on GitHub Actions — free, always on, nothing running locally. Roughly
-every half hour through the morning it asks whether a new devotional has
-arrived and whether it has already been sent. If both answers are yes and no,
-it translates and delivers; otherwise it exits having done nothing.
+It can also post to a **Telegram group** — see [TELEGRAM.md](TELEGRAM.md) —
+so a family chat gets the devotional without anyone opening email at all.
+
+It runs on GitHub Actions — free, always on, nothing running locally. Every
+five minutes through the morning it asks whether a new devotional has arrived
+and whether it has already been sent. If both answers are yes and no, it
+translates and delivers; otherwise it exits having done nothing.
 
 There is no state file. The job marks each message it sends with an
 `X-Daily-Grace: <date>` header and searches the mailbox for that marker before
@@ -158,6 +161,7 @@ rather than wired into each entry point. Whichever key is present wins; set
 |---|---|
 | `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → mail. |
 | `mailer.py` | SMTP delivery and the dedup marker search. |
+| `telegram.py` | Posting to a Telegram group, plus chat-id discovery. |
 | `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
 | `.github/workflows/` | The schedule that runs the job. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |

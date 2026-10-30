@@ -32,6 +32,7 @@ import daily_grace
 import fetch_daily_grace as fetcher
 import mailer
 import store
+import telegram
 import translate as translator
 from fetch_daily_grace import FetchError
 
@@ -40,7 +41,8 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def run(language: str, dry_run: bool, force: bool, show: bool) -> int:
+def run(language: str, dry_run: bool, force: bool, show: bool,
+        skip_telegram: bool = False) -> int:
     code = translator.normalize_lang(language)
 
     # 1. What is the newest devotional?
@@ -91,8 +93,27 @@ def run(language: str, dry_run: bool, force: bool, show: bool) -> int:
         _, sep, tail = subject.partition(":")
         title = (tail if sep else subject).strip()
 
+    # Telegram first, then email.
+    #
+    # The sent email IS the delivery marker, so it has to be written last. If
+    # Telegram fails and we emailed anyway, the marker would exist and the
+    # group would silently never get that day. Failing before the email keeps
+    # one source of truth: no marker means nothing was delivered, so the next
+    # run (five minutes later) retries both.
+    #
+    # The cost is that a Telegram outage also holds up the email. Use
+    # --skip-telegram to deliver by email alone if that ever happens.
+    if skip_telegram:
+        log("telegram          : skipped (--skip-telegram)")
+    elif telegram.configured():
+        count = telegram.post(translated, title, dry_run=dry_run)
+        verb = "would post" if dry_run else "posted"
+        log(f"telegram          : {verb} {count} message(s)")
+    else:
+        log("telegram          : not configured, skipping")
+
     subject, to = mailer.send(translated, title, date_label, code, dry_run=dry_run)
-    # Masked: scheduled logs are public on a public repository.
+    # Masked: logs are readable by anyone who can see the repository.
     log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
     log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
 
@@ -115,15 +136,21 @@ def main() -> int:
                         help="Send even if this date was already delivered.")
     parser.add_argument("--show", action="store_true",
                         help="Print the translation as well as sending it.")
+    parser.add_argument("--skip-telegram", action="store_true",
+                        help="Email only; do not post to Telegram.")
     args = parser.parse_args()
 
     try:
-        return run(args.language, args.dry_run, args.force, args.show)
+        return run(args.language, args.dry_run, args.force, args.show,
+                   args.skip_telegram)
     except FetchError as exc:
         log(f"ERROR: {exc}")
         return 1
     except translator.TranslationError as exc:
         log(f"ERROR: translation failed: {exc}")
+        return 1
+    except telegram.TelegramError as exc:
+        log(f"ERROR: telegram: {exc}")
         return 1
 
 

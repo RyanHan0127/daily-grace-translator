@@ -1,0 +1,128 @@
+# Posting to a Telegram group
+
+Adds the family group chat as a second destination. The devotional still
+arrives by email; Telegram just means nobody has to open one.
+
+Optional — with either value below unset, the job emails as usual and skips
+Telegram.
+
+About ten minutes, once.
+
+---
+
+## 1. Create the bot
+
+In Telegram, open a chat with **@BotFather** and send:
+
+```
+/newbot
+```
+
+It asks for a display name (anything, e.g. `Daily Grace`) and then a username,
+which must end in `bot` — `alina_daily_grace_bot`, say.
+
+BotFather replies with a **token** that looks like
+`8123456789:AAH...`. Keep it; it is the bot's password. Anyone holding it can
+post as the bot.
+
+## 2. Add the bot to the family group
+
+Open the group → group name → **Add members** → search the bot's username →
+add it.
+
+A normal member is enough. It does not need to be an admin.
+
+## 3. Find the group's id
+
+Telegram identifies chats by number, and group ids are negative.
+
+In the group, send any message **starting with a slash** — `/hello` will do.
+That matters: by default bots only see messages addressed to them, so without
+it the group stays invisible.
+
+Then, in the project folder:
+
+```bash
+python3 telegram.py --discover
+```
+
+It prints every chat the bot can see:
+
+```
+  -1001234567890   supergroup   Семья
+```
+
+That number, minus sign included, is your chat id.
+
+> Nothing listed? The bot was added but no slash-message was sent, or it was
+> sent before the bot joined. Send `/hello` again and re-run.
+
+## 4. Save both values
+
+**Locally** — add to `.env`:
+
+```
+TELEGRAM_BOT_TOKEN=8123456789:AAH...
+TELEGRAM_CHAT_ID=-1001234567890
+```
+
+**On GitHub**, so the scheduled job can post:
+
+| Where | Name | Value |
+|---|---|---|
+| **Secrets** | `TELEGRAM_BOT_TOKEN` | the token |
+| **Variables** | `TELEGRAM_CHAT_ID` | the id |
+
+The token is a credential and belongs in Secrets. The chat id is not, and
+putting it in Variables means you can read it back to check it.
+
+## 5. Test
+
+```bash
+python3 telegram.py --test
+```
+
+Posts "Daily Grace is connected." to the group. Then a full rehearsal that
+sends nothing:
+
+```bash
+python3 autotranslate.py --dry-run --force
+```
+
+Look for `telegram : would post 1 message(s)`.
+
+---
+
+## How it behaves
+
+**Long devotionals are split.** Telegram caps a message at 4096 characters.
+Most days fit in one; longer ones are split between paragraphs, never
+mid-sentence, and numbered `(1/2)`.
+
+**The title is bold**, the rest is plain text.
+
+**Telegram is posted before the email.** The sent email is what marks the day
+as delivered, so if Telegram fails there is no marker and the next run — five
+minutes later — retries both. Nothing is silently skipped.
+
+The trade-off: while Telegram is failing, the email waits too. If Telegram is
+down and you just want the email:
+
+```bash
+python3 autotranslate.py --skip-telegram
+```
+
+**No duplicate posts.** Once a day is delivered the marker exists, and every
+later run that morning exits without posting.
+
+## If something goes wrong
+
+| Message | Cause |
+|---|---|
+| `chat not found` | Wrong id, or the bot was removed from the group. Re-run `--discover`. |
+| `bot was blocked by the user` / `bot is not a member` | The bot was kicked. Add it again. |
+| `Unauthorized` | The token is wrong, or BotFather revoked it. |
+| `not configured, skipping` | One of the two values is missing. |
+
+The bot token never appears in logs or error messages — it is stripped out
+before anything is printed.
