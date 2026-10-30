@@ -18,12 +18,14 @@ on:
     # fourteenth fired. Minutes are off the hour, which GitHub recommends --
     # the top of the hour is the most contended.
     #
-    # Every 10 minutes, 09:05-11:55 UTC: the critical band. Delivery should
-    # land within minutes of 09:35 UTC (05:35 Eastern, 02:35 Pacific).
-    - cron: "5,15,25,35,45,55 9-11 * * *"
-    # Every 30 minutes, 12:05-14:35 UTC: safety net if the email is late or
-    # GitHub skips the whole band above.
-    - cron: "5,35 12-14 * * *"
+    # Every 5 minutes -- GitHub's floor -- from just after the email lands
+    # until well past the 7am Eastern deadline. Seventeen attempts before
+    # 11:00 UTC (7am EDT), twenty-nine before 12:00 UTC (7am EST), so the
+    # whole morning fails only if GitHub drops every single one.
+    - cron: "37,42,47,52,57 9 * * *"
+    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 10,11 * * *"
+    # Half-hourly tail: a late email, or a morning GitHub skipped entirely.
+    - cron: "7,37 12-14 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
