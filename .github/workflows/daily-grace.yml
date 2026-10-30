@@ -31,6 +31,10 @@ jobs:
   deliver:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The credentials are stored as *environment* secrets, which a job only
+    # sees if it names the environment. Without this line they arrive empty
+    # and the run fails with "Missing credentials".
+    environment: "Daily Devotional Translator"
     steps:
       - uses: actions/checkout@v4
 
