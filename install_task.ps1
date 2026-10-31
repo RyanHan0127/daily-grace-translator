@@ -1,0 +1,97 @@
+<#
+    Registers the "Daily Grace" scheduled task on Windows.
+
+    GitHub's cron turned out to be unusable as the primary trigger: across the
+    first three days the devotional arrived at 09:32 UTC to the minute, and
+    delivery ran 4, 6 and 21 hours late because scheduled runs queue behind
+    whatever load GitHub is under. Task Scheduler fires on time, and follows
+    local time, so it needs no edit when the clocks change.
+
+    The job stays idempotent -- the mailbox marker means only the first run of
+    the morning does any work -- so this and the GitHub workflow can both run
+    without any risk of posting twice.
+
+    Run it again any time to update the task in place.
+#>
+
+$ErrorActionPreference = "Stop"
+
+$TaskName = "Daily Grace"
+$Here     = $PSScriptRoot
+$Script   = Join-Path $Here "scheduled_run.py"
+
+# Resolve the interpreter the same way Python itself sees it -- `where python`
+# hands back a Store alias stub that behaves differently when launched by the
+# scheduler.
+$PythonW = & python -c "import os,sys; print(os.path.join(os.path.dirname(sys.executable),'pythonw.exe'))"
+if (-not (Test-Path $PythonW)) { throw "pythonw.exe not found at $PythonW" }
+if (-not (Test-Path $Script))  { throw "scheduled_run.py not found at $Script" }
+
+# 01:30 local, every 10 minutes for 3 hours.
+#
+# The devotional lands at 09:32 UTC. In PST that window is 09:30-12:30 UTC and
+# in PDT 08:30-11:30, so it is caught within ten minutes either side of a
+# clock change, and always before 7am Eastern.
+$Xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Fetches the Daily Grace devotional, translates it and posts it to Telegram. Safe to run repeatedly: a marker in the mailbox means only the first run of the morning does any work.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-11-01T01:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT10M</Interval>
+        <Duration>PT3H</Duration>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$env:USERNAME</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>true</WakeToRun>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$PythonW</Command>
+      <Arguments>"$Script"</Arguments>
+      <WorkingDirectory>$Here</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+Register-ScheduledTask -TaskName $TaskName -Xml $Xml -Force | Out-Null
+
+$task = Get-ScheduledTask -TaskName $TaskName
+$info = $task | Get-ScheduledTaskInfo
+"registered : $TaskName"
+"runs       : $PythonW"
+"            `"$Script`""
+"next run   : $($info.NextRunTime)"
+"wake to run: $($task.Settings.WakeToRun)"

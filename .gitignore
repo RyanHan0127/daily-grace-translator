@@ -11,3 +11,6 @@ __pycache__/
 
 # Claude Code / GSD plugin scratch state.
 .planning/
+
+# Scheduled-task output
+logs/

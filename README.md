@@ -53,10 +53,17 @@ so a family chat gets the devotional without anyone opening email at all. Set
 its "already done today" record into a label in your own mailbox rather than
 sending anything.
 
-It runs on GitHub Actions — free, always on, nothing running locally. Every
-five minutes through the morning it asks whether a new devotional has arrived
-and whether it has already been sent. If both answers are yes and no, it
-translates and delivers; otherwise it exits having done nothing.
+Two triggers run it, and either is enough. A **scheduled task on your own
+machine** is the punctual one; **GitHub Actions** is the backup covering a
+morning the machine is off. Each asks, every few minutes through the morning,
+whether a new devotional has arrived and whether it has already been
+delivered. If the answers are yes and no, it translates and delivers;
+otherwise it exits having done nothing.
+
+GitHub is the backup rather than the primary because its cron is not punctual
+— measured at 4, 6 and 21 hours late on the first three mornings, with the
+whole morning's attempts failing together rather than independently.
+[AUTOMATION.md](AUTOMATION.md) has the numbers and the reasoning.
 
 There is no state file. The job marks each message it sends with an
 `X-Daily-Grace: <date>` header and searches the mailbox for that marker before
@@ -166,7 +173,9 @@ rather than wired into each entry point. Whichever key is present wins; set
 | `mailer.py` | SMTP delivery and the dedup marker search. |
 | `telegram.py` | Posting to a Telegram group, plus chat-id discovery. |
 | `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
-| `.github/workflows/` | The schedule that runs the job. |
+| `.github/workflows/` | The backup schedule, on GitHub Actions. |
+| `install_task.ps1` | Registers the punctual Windows scheduled task. |
+| `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The interface. |
 | `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text extraction. |

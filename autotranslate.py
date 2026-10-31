@@ -70,11 +70,13 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
     log(f"newest devotional : {date_label}")
 
     # 2. Already delivered? Check before spending anything on translation.
-    if not force:
+    if force:
+        log("forced            : skipping the delivery check")
+    else:
         if mailer.already_sent(date_label):
             log("already delivered: nothing to do")
             return 0
-    log("not yet delivered : continuing")
+        log("not yet delivered : continuing")
 
     # 3. Strip it back to the devotional itself.
     cleaned = daily_grace.strip_boilerplate(message["body"])

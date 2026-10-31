@@ -27,20 +27,28 @@ post as the bot.
 
 ## 2. Add the bot to the family group
 
-Open the group → group name → **Add members** → search the bot's username →
-add it.
+**Someone already in the group has to do this.** A bot cannot add itself and
+cannot be given an invite link — the Bot API has no "join" method, only
+`leaveChat`. So there is no way to do it from outside, and no reason to join
+the group yourself just to let the bot in.
 
-A normal member is enough. It does not need to be an admin.
+Whoever is in the group: open it → group name → **Add members** → search the
+bot's username → add it.
+
+A normal member is enough; it does not need to be an admin. The one exception
+is a group where ordinary members cannot post — there the bot needs admin too.
 
 ## 3. Find the group's id
 
 Telegram identifies chats by number, and group ids are negative.
 
-In the group, send any message **starting with a slash** — `/hello` will do.
-That matters: by default bots only see messages addressed to them, so without
-it the group stays invisible.
+In the group, someone sends any message **starting with a slash** — `/hello`
+will do. That matters: by default bots only see messages addressed to them, so
+without it the group stays invisible. The bot will not reply; it does not need
+to.
 
-Then, in the project folder:
+Then, on whichever machine holds the token — not necessarily one in the group
+— in the project folder:
 
 ```bash
 python3 telegram.py --discover

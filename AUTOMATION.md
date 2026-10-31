@@ -4,11 +4,21 @@ Set this up once and the devotional arrives in your inbox, already in Russian,
 before you open your laptop. Nothing to launch, nothing to run, nothing to
 copy and paste.
 
-It runs on GitHub's servers rather than your computer, so your laptop can stay
-shut. Every twenty to thirty minutes through the morning it asks: *has a new
-devotional arrived, and have I already sent the translation for it?* If a new
-one has arrived and hasn't been sent, it translates it and mails it to you.
-Otherwise it does nothing at all.
+Two triggers run the same job, and either one on its own is enough:
+
+| Trigger | Fires | Role |
+|---|---|---|
+| A scheduled task on your own machine | on time, every time | primary |
+| GitHub Actions | when it gets round to it | backup |
+
+Every few minutes through the morning each asks: *has a new devotional
+arrived, and has the translation already been delivered?* If a new one has
+arrived and hasn't been delivered, it translates and sends it. Otherwise it
+exits having done nothing, which costs about two seconds.
+
+Running both is safe. Each delivery is recorded in your own mailbox and the
+job looks for that record before doing any work, so whichever trigger gets
+there first delivers and the other finds the day already done.
 
 Total setup: about fifteen minutes, once.
 
@@ -102,15 +112,62 @@ on the right. Tick **dry run** and **force**, and run it.
 Open the run and read the log. You want to see something like:
 
 ```
-newest devotional : 2026-10-29
+newest devotional : 2026-10-31
 not yet delivered : continuing
-cleaned           : 2268 chars, 8 paragraphs
+cleaned           : 3059 chars, 17 paragraphs
 translated        : -> ru via claude
-would send        : 'Царствование начинается с получения · 29 октября'
+telegram          : would post 1 message(s)
+email             : off (DELIVER_TO=none)
+marker            : would record in the 'Daily Grace' label
 ```
 
-That proves every piece works without sending anything. Now run it again with
-**force** ticked but **dry run** unticked — and check your inbox.
+That proves every piece works without sending anything — and the `env:` block
+at the top of the step is worth reading too, since it shows which secrets and
+variables actually reached the job. A credential that was never set arrives
+empty rather than failing loudly.
+
+Now run it again with **force** ticked but **dry run** unticked, and check
+that it arrived.
+
+## 7. Add a punctual trigger
+
+GitHub's cron is best-effort, and in practice that is not good enough — see
+**Why GitHub is only the backup** below. On Windows, add a local task that
+fires on time:
+
+```powershell
+.\install_task.ps1
+```
+
+It registers a task named **Daily Grace** that runs at 01:30 local, retries
+every ten minutes for three hours, and wakes the machine to do it. Local time
+means it follows daylight saving by itself, so the clocks changing needs no
+edit — something a UTC cron cannot do.
+
+Wake-from-sleep needs one power setting that Windows ships disabled:
+
+```powershell
+powercfg /SETACVALUEINDEX SCHEME_CURRENT SUB_SLEEP bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d 1
+powercfg /SETACTIVE SCHEME_CURRENT
+```
+
+Check it took, from an **admin** prompt:
+
+```powershell
+powercfg /waketimers
+```
+
+You want a line naming `NT TASK\Daily Grace`. Then test the task itself:
+
+```powershell
+Start-ScheduledTask -TaskName "Daily Grace"
+Get-Content logs\*.log -Tail 10
+```
+
+The PC may **sleep**, but not shut down or sign out: the task runs in your
+logged-on session, which is how it avoids storing your Windows password. If it
+does miss a morning, it runs at your next login, and GitHub is still trying in
+the background.
 
 After that, leave it alone. It runs by itself every morning.
 
@@ -121,10 +178,12 @@ After that, leave it alone. It runs by itself every morning.
 **A different language.** Settings → Secrets and variables → Actions →
 **Variables** tab → add `TARGET_LANGUAGE` with a value like `Korean`.
 
-**A different time window.** The schedule lives in
-`.github/workflows/daily-grace.yml`. The line `- cron: "*/30 7-14 * * *"`
-means *every 30 minutes between 07:00 and 14:59 UTC*. Widen the hours if your
-devotional arrives outside that.
+**A different time window.** Two places now. The local task's start time and
+retry window are near the top of `install_task.ps1`; edit and re-run it. The
+backup schedule lives in the `cron:` lines of
+`.github/workflows/daily-grace.yml`, which are **UTC** and take no account of
+daylight saving. Both are built around a devotional that arrives at 09:32 UTC;
+widen them if yours does not.
 
 **Stop it.** Actions tab → **Daily Grace** → the `...` menu → **Disable
 workflow**. Or delete the `GMAIL_APP_PASSWORD` secret and it simply fails
@@ -148,6 +207,26 @@ The Actions log says what happened. The usual causes:
 repository.** It emails you first. Any commit un-pauses it; so does pressing
 **Run workflow** by hand.
 
-Scheduled runs are also queued rather than exact — a job set for 09:00 may
-start at 09:10 when GitHub is busy. That is normal and does not matter here,
-since the devotional is waiting either way.
+## Why GitHub is only the backup
+
+GitHub documents scheduled workflows as best effort, with no guarantee a run
+happens at the requested minute — or at all. Measured here over the first
+three mornings, against a devotional that arrived at 09:32 UTC to the minute:
+
+| Devotional | Delivered | Late by |
+|---|---|---|
+| 29 Oct | 30 Oct 06:55 UTC | 21h 23m |
+| 30 Oct | 13:41 UTC | 4h 09m |
+| 31 Oct | 15:30 UTC | 5h 57m |
+
+On the third morning not one of the 29 scheduled slots between 09:37 and 14:37
+UTC ran; the first job of the day started at 15:29.
+
+The tempting fix is more attempts, and it does not work. Twenty-nine attempts
+only beat a one-in-three failure rate if the attempts fail *independently*,
+and these don't — GitHub's scheduler backs up for hours, so every slot in the
+window fails together. Twenty-nine attempts inside one outage is one attempt.
+
+Hence a local task as the primary trigger. GitHub stays enabled because its
+failure mode — a busy scheduler — is unrelated to the local one's, which is a
+machine that is switched off.
