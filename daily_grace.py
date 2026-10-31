@@ -181,6 +181,17 @@ def emphasis_cleanup(block: str) -> str:
     return block.strip()
 
 
+def balance_translation(text: str) -> str:
+    """Make a translation's emphasis safe to render.
+
+    The model is asked to reproduce every marker and does, but it is still a
+    model: one unclosed marker would reach the family group as a literal
+    asterisk, or bold the remainder of a paragraph. Per block, unpaired
+    markers are dropped -- plain is a better failure than mangled.
+    """
+    return "\n\n".join(emphasis_cleanup(b) for b in split_blocks(text))
+
+
 def stop_at_source_credit(blocks: list[str]) -> list[str]:
     """Keep the book credit, and treat it as the end of the devotional.
 

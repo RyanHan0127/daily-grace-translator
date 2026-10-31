@@ -1,8 +1,9 @@
 # Daily Grace
 
 Fetches the **Daily Grace Inspiration** devotional email, strips it back to just
-the devotional, translates it, and hands it to you as clean text — in a small
-local web app, a terminal command, or a Claude Code slash command.
+the devotional, translates it, and delivers it — to a Telegram group each
+morning, or to a small local reading view, a terminal command, or a Claude Code
+slash command.
 
 Built because reading a daily devotional in a second language meant copying it
 out of Gmail by hand every morning, deleting the ads and footers, and pasting it
@@ -11,74 +12,78 @@ into a translator.
 ```mermaid
 flowchart LR
     G["Gmail<br/>IMAP, read-only"] --> S["Strip<br/>promos, notes, footers"]
-    S --> R["Repair<br/>paragraph breaks"]
+    S --> R["Repair<br/>paragraphs and emphasis"]
     R --> T["Translate<br/>Claude · ChatGPT · Google"]
-    T --> O["Text file<br/>+ clipboard"]
-    T --> M["Your inbox<br/>automatically, each morning"]
+    T --> M["Telegram<br/>the family group, each morning"]
+    T --> O["Reading view<br/>+ clipboard"]
     T <--> C[("Cached<br/>translations")]
 ```
 
-**No API keys required, and nothing to install.** Every core script is Python
-standard library only. Supplying a Claude or OpenAI key is optional — it buys
-better translation and needs one package — but the whole thing works without
-one.
+Every core script is Python standard library only. A Claude or OpenAI key needs
+one package and is worth having: as of October 2026 Google's free endpoint
+answers with HTTP 429, so the keyless path is no longer dependable.
 
 ## What it does
 
-- **Pulls the last 7 days** of devotionals in one press, newest in the centre and
-  the week listed down the side; click any day to read it.
+- **Delivers itself.** Each morning the translated devotional is posted to a
+  Telegram group before anyone is awake to ask for it. Nothing to open.
+- **Pulls the last 7 days** in one press, newest in the centre and the week
+  listed down the side; click any day to read it.
 - **Strips the newsletter furniture** — tracking links, book promotions,
-  "Today's Offer", the pastor's sign-off note, the source-book credit,
-  unsubscribe footer, and postal address.
-- **Repairs the formatting.** These emails break paragraphs mid-sentence at bold
-  spans, and separate paragraphs with a single newline rather than a blank line.
-  Both are reconstructed (see [Design notes](#design-notes)).
+  the offer blocks, the pastor's sign-off note, unsubscribe footer, and postal
+  address. The book credit that closes the devotional is **kept**, and doubles
+  as the stopping point: everything below it belongs to the newsletter.
+- **Repairs the formatting.** These emails break paragraphs mid-sentence at
+  bold spans, and separate paragraphs with a single newline rather than a blank
+  line. Both are reconstructed (see [Design notes](#design-notes)).
+- **Keeps the author's emphasis.** Bold and italic survive from the email
+  through translation to Telegram and the reading view, wrapping the words in
+  the target language that carry the emphasis of the English ones.
 - **Translates** to Russian by default, or any of eight other languages, with
   **English — original** to skip translation entirely.
-- **Caches everything** as plain `.txt` files. Re-pressing is instant; tomorrow
-  only tomorrow's devotional is translated.
+- **Caches everything** as plain `.txt` files, keyed by a fingerprint of the
+  cleaned English. Re-pressing is instant; tomorrow only tomorrow's devotional
+  is translated.
 - **Never modifies your mailbox.** IMAP is opened read-only, so nothing is
   marked read, moved, or deleted.
 
 ## Automatic delivery
 
-The app above still asks you to open it. [AUTOMATION.md](AUTOMATION.md) sets up
-the version that doesn't: a scheduled job that watches for the devotional and
-**mails the translation back to your own inbox**, so it is waiting on your
-phone before you open a laptop.
+[AUTOMATION.md](AUTOMATION.md) sets up the version that needs nobody to open
+anything. [TELEGRAM.md](TELEGRAM.md) covers the group.
 
-It can also post to a **Telegram group** — see [TELEGRAM.md](TELEGRAM.md) —
-so a family chat gets the devotional without anyone opening email at all. Set
-`DELIVER_TO=none` and Telegram becomes the only delivery; the job then files
-its "already done today" record into a label in your own mailbox rather than
-sending anything.
+Delivery goes to a **Telegram group**, so a family chat gets the devotional
+without anyone opening email at all. Email delivery to one or more inboxes is
+still supported; `DELIVER_TO=none` turns it off and leaves Telegram as the only
+destination.
 
-Two triggers run it, and either is enough. A **scheduled task on your own
+Two triggers run the job, and either is enough. A **scheduled task on your own
 machine** is the punctual one; **GitHub Actions** is the backup covering a
 morning the machine is off. Each asks, every few minutes through the morning,
-whether a new devotional has arrived and whether it has already been
-delivered. If the answers are yes and no, it translates and delivers;
-otherwise it exits having done nothing.
+whether a new devotional has arrived and whether it has already been delivered.
+If the answers are yes and no, it translates and delivers; otherwise it exits
+having done nothing.
 
-GitHub is the backup rather than the primary because its cron is not punctual
-— measured at 4, 6 and 21 hours late on the first three mornings, with the
-whole morning's attempts failing together rather than independently.
-[AUTOMATION.md](AUTOMATION.md) has the numbers and the reasoning.
+GitHub is the backup rather than the primary because its cron is not punctual —
+measured at 4, 6 and 21 hours late on the first three mornings, with the whole
+morning's attempts failing together rather than independently, which is why
+adding retries does not help. [AUTOMATION.md](AUTOMATION.md) has the numbers.
 
-There is no state file. The job marks each message it sends with an
-`X-Daily-Grace: <date>` header and searches the mailbox for that marker before
-doing any work. That makes it idempotent — safe to run every twenty minutes,
-sends exactly once — and self-healing, because a failed send leaves no marker
-and the next run simply retries.
+There is no state file. Each delivery is recorded in the mailbox it came from —
+as an `X-Daily-Grace: <date>` header on the sent email, or, when email is off,
+as a one-line note filed into a label and never transmitted. The job searches
+for that marker before doing any work. That makes it idempotent, so both
+triggers can run freely, and self-healing, because a failed delivery leaves no
+marker and the next run retries.
 
 ## Requirements
 
 - Python 3.9+
 - A Gmail account that receives the devotional
 - A Google App Password (2-Step Verification must be on)
+- A Claude or OpenAI key, in practice — see above
 
-Optional: Claude Code, if you want the `/daily-grace` command and its better
-translation quality.
+Optional: Claude Code, if you want the `/daily-grace` command.
 
 ## Setup
 
@@ -129,7 +134,9 @@ including the Gatekeeper warnings that trip up unsigned scripts.
 
 ## Usage
 
-**Web app** — the main way to use it:
+Most days you use none of these — the morning job has already delivered.
+
+**Reading view** — the week, in a browser:
 
 ```bash
 python3 app.py
@@ -148,39 +155,50 @@ python3 daily_grace.py -l English      # no translation, just cleaned
 python3 daily_grace.py --fresh         # ignore the cache for today
 ```
 
-**Claude Code** — slower, but noticeably better translation:
+**The job itself**, by hand:
+
+```bash
+python3 autotranslate.py --dry-run     # translate and print, deliver nothing
+python3 autotranslate.py --force       # deliver even if today is already done
+```
+
+**Claude Code**:
 
 ```
 /daily-grace
 /daily-grace spanish
 ```
 
+### Why the translator matters
+
 Google Translate does not know that English *Psalm 103* is *Псалом 102* in the
 Russian Synodal Bible, drifts between formal and informal address inside a
 paragraph, and renders "devotional" as *молитва* (prayer).
 
 Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env` and those problems go
-away everywhere at once — the web app, the terminal command, and the automatic
-job all pick it up, because the translator is chosen from the environment
-rather than wired into each entry point. Whichever key is present wins; set
-`TRANSLATOR` to force a particular one. All entry points share one cache.
+away everywhere at once — the reading view, the terminal command, and the
+automatic job all pick it up, because the translator is chosen from the
+environment rather than wired into each entry point. Whichever key is present
+wins; set `TRANSLATOR` to force a particular one, and `CLAUDE_MODEL` to pick a
+model (`claude-haiku-5-5` costs a few cents a month and is plenty for this).
+All entry points share one cache.
 
 ## Project structure
 
 | File | Role |
 |---|---|
-| `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → mail. |
-| `mailer.py` | SMTP delivery and the dedup marker search. |
+| `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → deliver. |
 | `telegram.py` | Posting to a Telegram group, plus chat-id discovery. |
+| `mailer.py` | SMTP delivery, the dedup marker, and the no-email marker. |
 | `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
-| `.github/workflows/` | The backup schedule, on GitHub Actions. |
 | `install_task.ps1` | Registers the punctual Windows scheduled task. |
 | `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
+| `.github/workflows/` | The backup schedule, on GitHub Actions. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
-| `index.html` | The interface. |
-| `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text extraction. |
-| `daily_grace.py` | Boilerplate stripping, paragraph repair, terminal entry point. |
-| `translate.py` | Google Translate backends, language codes, chunking. |
+| `index.html` | The reading view. |
+| `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
+| `daily_grace.py` | Boilerplate stripping, paragraph and emphasis repair, terminal entry point. |
+| `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
 | `install.sh`, `install.ps1` | Installers. |
@@ -193,16 +211,27 @@ The interesting problems were not the fetching.
 
 **The email's paragraphs are broken twice over.** Paragraphs are split
 mid-sentence wherever a bold span starts — one lands directly after an opening
-quotation mark (`the enemy is quick to whisper, "`). Elsewhere, real paragraph
-breaks are marked with a single newline instead of a blank line, so naive
-splitting collapses a whole devotional into one 2,600-character block. The
-cleaner distinguishes the two: a line ending mid-sentence is a wrap and gets
-joined, a line ending in terminal punctuation ends a paragraph. A trailing colon
-counts as closing, so section headers do not swallow the paragraph beneath them.
+quotation mark. Elsewhere, real paragraph breaks are marked with a single
+newline instead of a blank line, so naive splitting collapses a whole
+devotional into one 2,600-character block. The cleaner distinguishes the two: a
+line ending mid-sentence is a wrap and gets joined, a line ending in terminal
+punctuation ends a paragraph. A trailing colon counts as closing, so section
+headers do not swallow the paragraph beneath them.
 
 **The HTML part is better than the plain-text part.** Measured across 30 days,
 the HTML gave more paragraphs on 23 days and fewer on none. Extraction falls
 back to plain text if the HTML ever yields a suspiciously short result.
+
+**Emphasis survives as Markdown-ish markers**, converted to `<b>`/`<i>` for
+Telegram and `<strong>`/`<em>` for the reading view, always after escaping so
+the devotional cannot inject markup. Three cases needed handling, and all three
+were found by replaying a month rather than reading one email: the scripture
+reference and date arrive wrapped end to end in `<strong>`, which every renderer
+already styles as a heading, so whole-block emphasis is dropped; an `<em>`
+around a bare comma is editor junk that lands against its neighbour as a triple
+asterisk, so emphasis containing no letter or digit is dropped; and a block
+whose markers do not pair off — in the source or in the model's output — is
+rendered plain, because mangled is worse than unformatted.
 
 **Structure is detected on the English, not the translation.** Every devotional
 is scripture / reference / date / title / body, but that shape is only reliably
@@ -216,14 +245,20 @@ alone. An earlier version compared paragraph counts, which silently missed edits
 
 Verified against the last 60 devotionals: zero boilerplate leaks, structure
 detected on all 60, zero unjoined fragments, no paragraph over 990 characters.
+Re-verified over 30 days after emphasis was added: no unbalanced markers, no
+stray triple asterisks, and the book credit present on every one.
 
 ## Privacy
 
 - Your App Password lives in `.env`, gitignored, and is sent only to Gmail.
-- The mailbox is opened **read-only**.
+- The mailbox is opened **read-only**. The one exception is the delivery marker,
+  which is filed into a label of your own mailbox when email delivery is off.
 - The web server binds to `127.0.0.1` — unreachable from your network — and
   whitelists exactly two routes, so `.env` cannot be served.
-- Devotional text goes to Google Translate unless you select English.
+- Devotional text is sent to whichever translator you configure — Anthropic,
+  OpenAI, or Google — unless you select English, which sends nothing anywhere.
+- Scheduled runs log where a delivery went with the address masked, because
+  Actions logs are readable by anyone who can see the repository.
 - Fetched emails and translations are gitignored; this repository contains code
   only and redistributes none of the devotional content.
 

@@ -93,6 +93,7 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
         backend = "cached"
     else:
         translated, backend = translator.translate(cleaned, code)
+        translated = daily_grace.balance_translation(translated)
         store.write(date_label, code, translated, digest)
     log(f"translated        : -> {code} via {backend}")
 

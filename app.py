@@ -133,6 +133,7 @@ def translate_day(message: dict, code: str, api_key: str | None) -> dict:
         out_path = store.translation_path(date_label, code)
     else:
         translated, backend = translator.translate(cleaned, code, api_key=api_key)
+        translated = daily_grace.balance_translation(translated)
         out_path = store.write(date_label, code, translated, digest)
 
     parts = structure(translated, cleaned)
