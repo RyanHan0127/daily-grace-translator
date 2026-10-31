@@ -96,10 +96,17 @@ class TextExtractor(HTMLParser):
     VOID = {"meta", "link", "br", "img", "hr", "input", "area", "base",
             "col", "embed", "source", "track", "wbr"}
 
+    # Emphasis the author chose. It is carried through as Markdown-ish
+    # markers so that translation, Telegram and the reading view can all
+    # reproduce it; the newsletter puts about five inside the body each day.
+    EMPHASIS = {"strong": "**", "b": "**", "em": "*", "i": "*"}
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._suppress = 0
+        # Depth per marker: <strong><b>x</b></strong> must not emit "****".
+        self._depth = {"**": 0, "*": 0}
 
     def handle_starttag(self, tag, attrs):
         if tag in self.VOID:
@@ -108,14 +115,29 @@ class TextExtractor(HTMLParser):
             return
         if tag in self.SKIP:
             self._suppress += 1
+        elif tag in self.EMPHASIS:
+            self._mark(self.EMPHASIS[tag], opening=True)
         elif tag in self.BLOCK:
             self.parts.append("\n")
+
+    def _mark(self, marker: str, opening: bool) -> None:
+        """Emit a marker only at the outermost level of a nested run."""
+        if opening:
+            if self._depth[marker] == 0 and not self._suppress:
+                self.parts.append(marker)
+            self._depth[marker] += 1
+        elif self._depth[marker] > 0:
+            self._depth[marker] -= 1
+            if self._depth[marker] == 0 and not self._suppress:
+                self.parts.append(marker)
 
     def handle_endtag(self, tag):
         if tag in self.VOID:
             return
         if tag in self.SKIP:
             self._suppress = max(0, self._suppress - 1)
+        elif tag in self.EMPHASIS:
+            self._mark(self.EMPHASIS[tag], opening=False)
         elif tag in self.BLOCK:
             self.parts.append("\n")
 
@@ -127,12 +149,45 @@ class TextExtractor(HTMLParser):
         return "".join(self.parts)
 
 
+# Either marker, its closing run matched by the backreference. The
+# two-asterisk alternative is tried first, so "**bold**" is never read as an
+# empty italic span.
+EMPHASIS_PAIR = re.compile(r"(\*\*|\*)(.*?)\1", re.S)
+
+
+def _tidy_pair(match) -> str:
+    marker, inner = match.group(1), match.group(2)
+    # <em>, </em> and <strong> </strong> are both things the newsletter's
+    # editor emits. Emphasis on punctuation alone is not emphasis, and worse,
+    # it lands against a neighbouring run as "***", which no reader of these
+    # markers can pair off correctly.
+    if not any(ch.isalnum() for ch in inner):
+        return inner
+    if "\n\n" in inner:
+        return inner      # spanning paragraphs: keep the text, drop the marks
+    lead = inner[: len(inner) - len(inner.lstrip())]
+    trail = inner[len(inner.rstrip()):]
+    return f"{lead}{marker}{inner.strip()}{marker}{trail}"
+
+
+def tidy_emphasis(text: str) -> str:
+    """Make the extracted markers well formed.
+
+    The newsletter wraps whitespace, and occasionally whole paragraphs, in
+    <strong>. Converted literally that gives "** word **", which no renderer
+    treats as emphasis -- so whitespace is pulled outside the markers and
+    empty spans are dropped.
+    """
+    return EMPHASIS_PAIR.sub(_tidy_pair, text)
+
+
 def tidy(text: str) -> str:
     """Normalize whitespace without destroying paragraph breaks."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace(" ", " ").replace("‌", "").replace("​", "")
     # Collapse runs of spaces/tabs, but leave newlines alone.
     text = re.sub(r"[ \t]+", " ", text)
+    text = tidy_emphasis(text)
     text = "\n".join(line.strip() for line in text.split("\n"))
     # At most one blank line between paragraphs.
     text = re.sub(r"\n{3,}", "\n\n", text)

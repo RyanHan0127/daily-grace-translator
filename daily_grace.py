@@ -75,13 +75,15 @@ URL = re.compile(r"https?://\S+")
 # A colon counts as closing, so section headers like "A Special Note from
 # Pastor Prince:" stay on their own line instead of swallowing the paragraph
 # beneath them.
-SENTENCE_END = re.compile(r"[.!?:…][\"”’')\]]*$")
+SENTENCE_END = re.compile(r"[.!?:…][\"”’')\]]*\**$")
 OPEN_QUOTE_END = re.compile(r"[“\"]$")
 
-# The book credit tacked onto the final paragraph: "This devotional is taken
-# from the book <Title>." Unlike the promo blocks this is an inline sentence,
-# so it has to be cut out rather than truncated at. No observed book title
-# contains a full stop, so stopping at the first one is safe.
+# The book credit: "This devotional is taken from the book <Title>." It is
+# the last thing the devotional itself says, so it is kept, and everything
+# below it is dropped. It sometimes arrives tacked onto the final paragraph
+# rather than standing alone, which is why this matches a sentence rather
+# than a line. No observed book title contains a full stop, so stopping at
+# the first one is safe.
 SOURCE_CREDIT = re.compile(
     r"\s*This\s+(?:devotional|reading|excerpt|article|message)\s+is\s+"
     r"(?:taken|adapted|excerpted)\s+from\b[^.!?]*[.!?]",
@@ -157,6 +159,48 @@ def join_fragments(blocks: list[str]) -> list[str]:
     return merged
 
 
+def emphasis_cleanup(block: str) -> str:
+    """Tidy one block's emphasis markers.
+
+    Two cases the newsletter produces. The scripture reference and the date
+    arrive wrapped in <strong> end to end, but every renderer already styles
+    those as headings, so whole-block emphasis is dropped rather than doubled
+    up. And a block whose markers do not pair off is rendered plain, which is
+    better than rendering it mangled.
+
+    Emphasis *inside* a paragraph is the author's, and stays.
+    """
+    block = block.strip()
+    whole = re.fullmatch(r"(\*\*|\*)(.+?)\1", block, re.S)
+    if whole and whole.group(1) not in whole.group(2):
+        block = whole.group(2).strip()
+    for marker in ("**", "*"):
+        pattern = r"(?<!\*)" + re.escape(marker) + r"(?!\*)"
+        if len(re.findall(pattern, block)) % 2:
+            block = re.sub(pattern, "", block)
+    return block.strip()
+
+
+def stop_at_source_credit(blocks: list[str]) -> list[str]:
+    """Keep the book credit, and treat it as the end of the devotional.
+
+    Everything below it belongs to the newsletter rather than the devotional,
+    so it is the most reliable stopping point there is -- more so than the
+    promo headings, whose wording changes with every campaign.
+    """
+    for i, block in enumerate(blocks):
+        found = SOURCE_CREDIT.search(block)
+        if not found:
+            continue
+        kept = blocks[:i]
+        before = block[: found.start()].strip()
+        if before:
+            kept.append(before)
+        kept.append(found.group().strip())
+        return kept
+    return blocks
+
+
 def strip_boilerplate(text: str) -> str:
     lines = text.split("\n")
     footer = re.compile("|".join(FOOTER_MARKERS), re.IGNORECASE)
@@ -177,8 +221,9 @@ def strip_boilerplate(text: str) -> str:
             continue
 
         text = URL.sub("", line).strip()
-        # Markdown-ish emphasis the HTML-to-text pass leaves behind.
-        text = re.sub(r"\*{2,}", "", text).strip()
+        # A rule of punctuation is a separator, not emphasis.
+        if re.fullmatch(r"[*_=~-]{3,}", text):
+            continue
         if not text or noise.match(text):
             continue
         kept.append(text)
@@ -189,8 +234,9 @@ def strip_boilerplate(text: str) -> str:
     blocks = []
     for chunk in re.split(r"\n\s*\n", "\n".join(kept)):
         blocks.extend(reflow(chunk))
-    blocks = [SOURCE_CREDIT.sub("", b).strip() for b in blocks]
+    blocks = [emphasis_cleanup(b) for b in blocks]
     blocks = [b for b in blocks if b]
+    blocks = stop_at_source_credit(blocks)
 
     # Repair paragraphs the newsletter split at bold spans -- but only below
     # the headings, which legitimately end without punctuation.

@@ -123,9 +123,23 @@ def split(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     return out or [text[:limit]]
 
 
+# The markers the extractor carried through from the newsletter's own
+# <strong> and <em>, which Telegram takes as <b> and <i>.
+EMPHASIS = re.compile(r"(\*\*|\*)(.+?)\1", re.S)
+
+
+def _emphasis(match) -> str:
+    return (f"<b>{match.group(2)}</b>" if match.group(1) == "**"
+            else f"<i>{match.group(2)}</i>")
+
+
 def render(text: str, title: str = "") -> str:
-    """Escape for Telegram's HTML mode, bolding the title line."""
-    escaped = html.escape(text)
+    """Escape for Telegram's HTML mode, carrying the author's emphasis over.
+
+    Escaping happens first: the tags below are ours, and must not be escaped
+    along with any angle brackets that were in the devotional.
+    """
+    escaped = EMPHASIS.sub(_emphasis, html.escape(text))
     if title:
         safe_title = html.escape(title)
         # Only the standalone title line, not a mention inside a paragraph.

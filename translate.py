@@ -178,20 +178,25 @@ Follow these rules exactly:
 1. Translate the entire text. Never summarize, omit, abridge, or add any
    commentary of your own.
 2. Preserve the structure exactly. Paragraphs are separated by one blank line.
-   Return the same number of paragraphs, in the same order, separated the same
-   way. Never merge or split paragraphs.
-3. Scripture references must use the conventional book names and versification
+   Return the same number of paragraphs, separated the same way, in the same
+   order they appear. Never merge, split, or reorder paragraphs -- a quoted
+   verse that comes before its reference must stay before it.
+3. Emphasis is marked with asterisks: **bold** and *italic*. Reproduce every
+   marker, wrapping the words in your translation that carry the emphasis of
+   the English words they wrapped. Add no emphasis that is not in the source,
+   and never leave a marker unclosed.
+4. Scripture references must use the conventional book names and versification
    of the standard Bible in the target language. For Russian that means the
    Synodal text: "Hebrews" is "Евреям", "Mark" is "От Марка", and the Psalms
    are numbered differently -- English "Psalm 103" is "Псалом 102".
-4. Render quoted verses in the register that language's traditional Bible uses.
+5. Render quoted verses in the register that language's traditional Bible uses.
    Translate the sense faithfully; never substitute a different passage.
-5. Use one consistent form of address throughout. Do not alternate between
+6. Use one consistent form of address throughout. Do not alternate between
    formal and informal within the text.
-6. Leave the titles of English-language books untranslated, so they can still
+7. Leave the titles of English-language books untranslated, so they can still
    be searched for.
-7. Keep the warm, pastoral tone of the original. Do not make it clinical.
-8. Reply with the translation and nothing else: no preamble, no notes, no
+8. Keep the warm, pastoral tone of the original. Do not make it clinical.
+9. Reply with the translation and nothing else: no preamble, no notes, no
    markdown fences, no explanation.
 """
 

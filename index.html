@@ -504,6 +504,33 @@
     return node;
   }
 
+  // The devotional carries the newsletter's own emphasis as **bold** and
+  // *italic*. Escaping happens first and the markers become tags second --
+  // never the other way round, or the text could inject markup of its own.
+  var EMPHASIS = /(\*\*|\*)([\s\S]+?)\1/g;
+
+  function emphasise(text) {
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(EMPHASIS, function (whole, mark, inner) {
+        return mark === "**" ? "<strong>" + inner + "</strong>"
+                             : "<em>" + inner + "</em>";
+      });
+  }
+
+  // Same as element(), for text that may carry emphasis.
+  function richElement(tag, className, text) {
+    var node = element(tag, className);
+    node.innerHTML = emphasise(text);
+    return node;
+  }
+
+  function plainText(text) {
+    return String(text).replace(EMPHASIS, "$2");
+  }
+
   // Render the date in the language being read, not the browser's.
   function formatDate(iso) {
     var parts = iso.split("-");
@@ -543,7 +570,7 @@
     var pieces = [];
 
     if (day.scripture) {
-      pieces.push(element("blockquote", "scripture", day.scripture));
+      pieces.push(richElement("blockquote", "scripture", day.scripture));
     }
 
     var meta = day.meta || [];
@@ -562,7 +589,7 @@
 
     var body = element("div", "body");
     (day.body || []).forEach(function (paragraph) {
-      body.appendChild(element("p", null, paragraph));
+      body.appendChild(richElement("p", null, paragraph));
     });
     pieces.push(body);
 
@@ -630,7 +657,7 @@
 
     var fallback = function () {
       var area = document.createElement("textarea");
-      area.value = day.text;
+      area.value = plainText(day.text);
       area.setAttribute("readonly", "");
       area.style.position = "fixed";
       area.style.opacity = "0";
@@ -642,7 +669,7 @@
     };
 
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(day.text).then(done, fallback);
+      navigator.clipboard.writeText(plainText(day.text)).then(done, fallback);
     } else {
       fallback();
     }
