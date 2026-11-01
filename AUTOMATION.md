@@ -164,10 +164,27 @@ Start-ScheduledTask -TaskName "Daily Grace"
 Get-Content logs\*.log -Tail 10
 ```
 
-The PC may **sleep**, but not shut down or sign out: the task runs in your
-logged-on session, which is how it avoids storing your Windows password. If it
-does miss a morning, it runs at your next login, and GitHub is still trying in
-the background.
+### Sleep is fine; shutdown is not
+
+Sleep the machine as usual. The task wakes it, runs, and lets it settle back
+down -- the screen stays off and you would not know it had happened.
+
+What does miss a morning: a machine powered off, or hibernating, since neither
+leaves a wake timer to fire. `powercfg /a` lists the states yours can be woken
+from; if hibernation is off, "Sleep" from the Start menu is the one you want
+and "Shut down" is not. Signing out misses it too, because the task runs in
+your logged-on session -- which is how it avoids storing your Windows password.
+
+None of those lose the devotional. A missed morning runs at your next login,
+and GitHub has been trying in the background the whole time.
+
+One Windows detail the job handles itself: after a wake-timer wake, Windows
+returns an unattended machine to sleep two minutes later -- counting idle time,
+not whether anything is still running. A full run with an uncached translation
+measures about 50 seconds, mostly waiting on the network, so the margin is
+real but not generous. `scheduled_run.py` therefore holds a system power
+request while it works and drops it on the way out. It blocks the idle timer
+only; your own sleep still works, and a crash cannot leave the machine awake.
 
 After that, leave it alone. It runs by itself every morning.
 

@@ -12,6 +12,7 @@ so the delivery marker still makes repeat runs free.
 
 from __future__ import annotations
 
+import ctypes
 import datetime
 import os
 import sys
@@ -21,6 +22,31 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LOGS = HERE / "logs"
 KEEP_MONTHS = 6
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def keep_awake(on: bool) -> None:
+    """Hold the machine awake for as long as the job is working.
+
+    The task wakes the machine from sleep, and Windows puts an unattended
+    machine back to sleep two minutes later -- counting idle time, not
+    whether anything is still running. A full run with an uncached
+    translation measures around fifty seconds, most of it spent waiting on
+    the network, so the margin is thinner than it looks: sleeping mid-run
+    kills the connections and loses the morning to a retry.
+
+    A system power request pauses that timer, and is dropped when cleared or
+    when this process exits -- so a crash cannot leave the machine awake.
+    Nothing here blocks a deliberate sleep; only the idle timer is held off.
+    """
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0)
+        )
+    except (AttributeError, OSError):
+        pass        # not Windows, or unavailable -- the job still runs
 
 
 def prune() -> None:
@@ -45,6 +71,7 @@ def main() -> int:
         sys.stdout = out
         sys.stderr = out
         print(f"\n=== {started:%Y-%m-%d %H:%M:%S} local ===")
+        keep_awake(True)
         try:
             # Same defaults as running the script with no arguments.
             sys.argv = ["autotranslate.py"]
@@ -56,6 +83,8 @@ def main() -> int:
             # traceback has to survive in the log.
             traceback.print_exc()
             code = 1
+        finally:
+            keep_awake(False)
         took = (datetime.datetime.now() - started).total_seconds()
         print(f"--- exit {code} after {took:.0f}s ---")
         prune()
