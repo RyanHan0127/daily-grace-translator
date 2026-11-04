@@ -164,19 +164,45 @@ Start-ScheduledTask -TaskName "Daily Grace"
 Get-Content logs\*.log -Tail 10
 ```
 
-### Sleep is fine; shutdown is not
+### Sleep, shutdown, and whether the wake really works
 
-Sleep the machine as usual. The task wakes it, runs, and lets it settle back
-down -- the screen stays off and you would not know it had happened.
+Sleep the machine as usual. `powercfg /a` lists the states it can be woken
+from; with hibernation off, "Sleep" from the Start menu is the one you want
+and "Shut down" is not, since a powered-off machine leaves no timer to fire.
+Signing out misses it too, because the task runs in your logged-on session --
+which is how it avoids storing your Windows password.
 
-What does miss a morning: a machine powered off, or hibernating, since neither
-leaves a wake timer to fire. `powercfg /a` lists the states yours can be woken
-from; if hibernation is off, "Sleep" from the Start menu is the one you want
-and "Shut down" is not. Signing out misses it too, because the task runs in
-your logged-on session -- which is how it avoids storing your Windows password.
+**Do not assume the wake works.** `WakeToRun` only asks; the firmware decides.
+On the machine this was built for -- a Z790 board, "Allow wake timers" enabled,
+the armed timer visible in `powercfg /waketimers` -- the wake never once
+happened. A single sleep ran for three days straight through three morning
+windows, and every wake in the event log came from a USB device. Verify it on
+yours rather than trusting the setting:
 
-None of those lose the devotional. A missed morning runs at your next login,
-and GitHub has been trying in the background the whole time.
+```powershell
+Get-WinEvent -FilterHashtable @{LogName='System';
+  ProviderName='Microsoft-Windows-Power-Troubleshooter'} -MaxEvents 5 |
+  ForEach-Object { $_.TimeCreated; ($_.Message -split "`n" |
+  Select-String "Wake Source") }
+```
+
+A working wake shows `Wake Source: Timer`. Only `Device` lines, across
+mornings the task should have run, means the board is ignoring the alarm --
+look for **ErP** and **Resume by Alarm** under the BIOS power settings, since
+ErP cuts the standby power that RTC wake depends on.
+
+That failure is survivable, because the wake is not the only trigger. The task
+also runs **on resume from sleep** and **at logon**, one minute after either,
+so a morning the alarm misses is delivered the moment you next touch the
+machine. Both are cheap on a day already delivered -- the marker check exits
+in seconds without translating or posting.
+
+`StartWhenAvailable` is not what saves you here, and it is worth knowing why:
+it resurrects a missed trigger, but once the three-hour repetition window has
+expired there is no trigger left to resurrect. A machine woken at nine in the
+morning did nothing at all, and the day fell through to GitHub six to ten
+hours late. The resume and logon triggers exist precisely because that gap is
+otherwise invisible.
 
 One Windows detail the job handles itself: after a wake-timer wake, Windows
 returns an unattended machine to sleep two minutes later -- counting idle time,

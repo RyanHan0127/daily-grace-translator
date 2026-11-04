@@ -27,11 +27,30 @@ $PythonW = & python -c "import os,sys; print(os.path.join(os.path.dirname(sys.ex
 if (-not (Test-Path $PythonW)) { throw "pythonw.exe not found at $PythonW" }
 if (-not (Test-Path $Script))  { throw "scheduled_run.py not found at $Script" }
 
-# 01:30 local, every 10 minutes for 3 hours.
+# Three triggers, because the first one cannot be trusted on its own.
 #
-# The devotional lands at 09:32 UTC. In PST that window is 09:30-12:30 UTC and
-# in PDT 08:30-11:30, so it is caught within ten minutes either side of a
-# clock change, and always before 7am Eastern.
+# 1. 01:30 local, every 10 minutes for 3 hours. The devotional lands at 09:32
+#    UTC. In PST that window is 09:30-12:30 UTC and in PDT 08:30-11:30, so it
+#    is caught within ten minutes either side of a clock change, and always
+#    before 7am Eastern. This is the punctual one -- when it works.
+#
+# 2. On resume from sleep. Measured over four mornings, WakeToRun asked for a
+#    wake and this board never gave one: a single sleep ran from 1 Nov 05:30
+#    UTC to 4 Nov 07:07 UTC, straight through three windows, and every wake in
+#    the event log came from a USB device. Windows was arming the timer, so the
+#    gap is in firmware -- which means no amount of task configuration fixes
+#    it, and the task should stop depending on it.
+#
+#    StartWhenAvailable does not cover this. Once the three-hour repetition has
+#    expired there is no live trigger left to catch up, so a machine woken at
+#    nine in the morning did nothing at all and the day fell to GitHub, which
+#    ran between six and ten hours late.
+#
+# 3. At logon, for a machine that was off rather than asleep.
+#
+# Both of the extra triggers wait a minute for the network to come back, and
+# cost nothing on a day already delivered: the marker check exits in seconds
+# without translating or posting.
 $Xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -49,6 +68,16 @@ $Xml = @"
       </Repetition>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
     </CalendarTrigger>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+      <Delay>PT1M</Delay>
+    </EventTrigger>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$env:USERNAME</UserId>
+      <Delay>PT1M</Delay>
+    </LogonTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -95,3 +124,4 @@ $info = $task | Get-ScheduledTaskInfo
 "            `"$Script`""
 "next run   : $($info.NextRunTime)"
 "wake to run: $($task.Settings.WakeToRun)"
+"triggers   : $($task.Triggers.Count) (daily window, on resume, at logon)"
