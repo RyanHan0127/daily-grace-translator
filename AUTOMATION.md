@@ -197,6 +197,13 @@ so a morning the alarm misses is delivered the moment you next touch the
 machine. Both are cheap on a day already delivered -- the marker check exits
 in seconds without translating or posting.
 
+It also **retries five times at two-minute intervals**. The minute of delay
+turned out not to be enough: a run that began at the instant of a wake died on
+`getaddrinfo failed`, because the resolver was not up yet and the delay had
+been skipped -- `StartWhenAvailable` replays a start missed during a brief
+sleep, and replays it at once. The retries cover that, and every other
+transient failure with it.
+
 `StartWhenAvailable` is not what saves you here, and it is worth knowing why:
 it resurrects a missed trigger, but once the three-hour repetition window has
 expired there is no trigger left to resurrect. A machine woken at nine in the

@@ -51,6 +51,15 @@ if (-not (Test-Path $Script))  { throw "scheduled_run.py not found at $Script" }
 # Both of the extra triggers wait a minute for the network to come back, and
 # cost nothing on a day already delivered: the marker check exits in seconds
 # without translating or posting.
+#
+# That minute is not enough on its own. A run started at the instant of a wake
+# died on `getaddrinfo failed` -- the resolver was not up yet. The delay had
+# been skipped, because StartWhenAvailable replays a start that a brief sleep
+# caused the machine to miss, and it replays it immediately. So the task also
+# retries five times at two-minute intervals, which covers a cold resolver
+# along with any other transient failure: a dropped connection, a translation
+# timeout, Telegram being briefly unreachable. Only the first run of the day
+# does real work, so a retry after a successful delivery costs seconds.
 $Xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -88,6 +97,10 @@ $Xml = @"
   </Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <RestartOnFailure>
+      <Interval>PT2M</Interval>
+      <Count>5</Count>
+    </RestartOnFailure>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowHardTerminate>true</AllowHardTerminate>
