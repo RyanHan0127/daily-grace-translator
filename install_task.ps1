@@ -17,8 +17,10 @@
 $ErrorActionPreference = "Stop"
 
 $TaskName = "Daily Grace"
+$KeepName = "Daily Grace keep awake"
 $Here     = $PSScriptRoot
 $Script   = Join-Path $Here "scheduled_run.py"
+$KeepScript = Join-Path $Here "keep_awake.py"
 
 # Resolve the interpreter the same way Python itself sees it -- `where python`
 # hands back a Store alias stub that behaves differently when launched by the
@@ -26,6 +28,7 @@ $Script   = Join-Path $Here "scheduled_run.py"
 $PythonW = & python -c "import os,sys; print(os.path.join(os.path.dirname(sys.executable),'pythonw.exe'))"
 if (-not (Test-Path $PythonW)) { throw "pythonw.exe not found at $PythonW" }
 if (-not (Test-Path $Script))  { throw "scheduled_run.py not found at $Script" }
+if (-not (Test-Path $KeepScript)) { throw "keep_awake.py not found at $KeepScript" }
 
 # Three triggers, because the first one cannot be trusted on its own.
 #
@@ -130,6 +133,76 @@ $Xml = @"
 
 Register-ScheduledTask -TaskName $TaskName -Xml $Xml -Force | Out-Null
 
+# The second task exists because this board will not wake. Windows arms the
+# alarm correctly and nothing happens; so does the firmware's own Resume by
+# Alarm; BIOS F17 behaves exactly as F4 did. Rather than keep trying to wake a
+# sleeping machine, hold it awake from the evening until the devotional has
+# been delivered, then let it sleep. See keep_awake.py.
+#
+# Same three triggers as the job itself, for the same reason: the evening one
+# only helps if the machine is awake at nine, and resume and logon re-establish
+# the hold after any later use.
+$KeepXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Holds the machine awake from 21:00 until the devotional has been delivered, because this board ignores every wake alarm. Releases as soon as the job posts, so the machine sleeps for the rest of the night.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-11-05T21:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+      <Delay>PT1M</Delay>
+    </EventTrigger>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$env:USERNAME</UserId>
+      <Delay>PT1M</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$env:USERNAME</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$PythonW</Command>
+      <Arguments>"$KeepScript"</Arguments>
+      <WorkingDirectory>$Here</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+
+Register-ScheduledTask -TaskName $KeepName -Xml $KeepXml -Force | Out-Null
+
 $task = Get-ScheduledTask -TaskName $TaskName
 $info = $task | Get-ScheduledTaskInfo
 "registered : $TaskName"
@@ -138,3 +211,9 @@ $info = $task | Get-ScheduledTaskInfo
 "next run   : $($info.NextRunTime)"
 "wake to run: $($task.Settings.WakeToRun)"
 "triggers   : $($task.Triggers.Count) (daily window, on resume, at logon)"
+""
+$keep = Get-ScheduledTask -TaskName $KeepName
+"registered : $KeepName"
+"runs       : `"$KeepScript`""
+"next run   : $(($keep | Get-ScheduledTaskInfo).NextRunTime)"
+"triggers   : $($keep.Triggers.Count) (21:00 daily, on resume, at logon)"

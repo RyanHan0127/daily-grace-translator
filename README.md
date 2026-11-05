@@ -57,17 +57,29 @@ without anyone opening email at all. Email delivery to one or more inboxes is
 still supported; `DELIVER_TO=none` turns it off and leaves Telegram as the only
 destination.
 
-Two triggers run the job, and either is enough. A **scheduled task on your own
-machine** is the punctual one; **GitHub Actions** is the backup covering a
-morning the machine is off. Each asks, every few minutes through the morning,
-whether a new devotional has arrived and whether it has already been delivered.
-If the answers are yes and no, it translates and delivers; otherwise it exits
-having done nothing.
+A **scheduled task on your own machine** runs the job. Through the morning it
+asks, every few minutes, whether a new devotional has arrived and whether it
+has already been delivered; if the answers are yes and no it translates and
+delivers, and otherwise exits having done nothing.
 
-GitHub is the backup rather than the primary because its cron is not punctual —
-measured at 4, 6 and 21 hours late on the first three mornings, with the whole
-morning's attempts failing together rather than independently, which is why
-adding retries does not help. [AUTOMATION.md](AUTOMATION.md) has the numbers.
+Getting that to fire on time turned out to be the hard part, and the answer is
+specific to the machine. This board ignores every wake alarm it is given —
+Windows' own, armed and visible in `powercfg /waketimers`, and the firmware's
+`Resume by Alarm`, on two BIOS versions thirteen releases apart. So rather
+than wake the machine, a second task **holds it awake** from the evening until
+the devotional has been delivered, then releases it to sleep for the rest of
+the night. The job also runs **on resume and at logon** as a safety net, and
+**retries five times** on a transient failure such as a resolver that is not
+up yet.
+
+**GitHub Actions is manual-only.** The workflow is still there and can be run
+from the Actions tab for a morning the machine is genuinely off, but its
+schedule is retired: every day it delivered, it ran between six and ten hours
+late, because scheduled runs queue behind the platform's load and the drops
+are correlated rather than independent — so dense retries bought nothing. It
+also signs in to Gmail from datacentre IPs that move between runs, which is
+poor company for an App Password. [AUTOMATION.md](AUTOMATION.md) has the
+measurements.
 
 There is no state file. Each delivery is recorded in the mailbox it came from —
 as an `X-Daily-Grace: <date>` header on the sent email, or, when email is off,
@@ -193,6 +205,7 @@ All entry points share one cache.
 | `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
 | `install_task.ps1` | Registers the punctual Windows scheduled task. |
 | `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
+| `keep_awake.py` | Holds the machine awake overnight, for a board that will not wake. |
 | `.github/workflows/` | The backup schedule, on GitHub Actions. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |

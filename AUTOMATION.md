@@ -164,20 +164,21 @@ Start-ScheduledTask -TaskName "Daily Grace"
 Get-Content logs\*.log -Tail 10
 ```
 
-### Sleep, shutdown, and whether the wake really works
+### Sleep, and the wake that does not work
 
-Sleep the machine as usual. `powercfg /a` lists the states it can be woken
-from; with hibernation off, "Sleep" from the Start menu is the one you want
-and "Shut down" is not, since a powered-off machine leaves no timer to fire.
-Signing out misses it too, because the task runs in your logged-on session --
-which is how it avoids storing your Windows password.
+`WakeToRun` only asks; the firmware decides. On the machine this was built for
+it never once decided yes, and it is worth knowing how thoroughly that was
+established before trusting your own board either way:
 
-**Do not assume the wake works.** `WakeToRun` only asks; the firmware decides.
-On the machine this was built for -- a Z790 board, "Allow wake timers" enabled,
-the armed timer visible in `powercfg /waketimers` -- the wake never once
-happened. A single sleep ran for three days straight through three morning
-windows, and every wake in the event log came from a USB device. Verify it on
-yours rather than trusting the setting:
+| What was tried | Result |
+|---|---|
+| Windows wake timer, BIOS F4 | armed and named in `powercfg /waketimers`, never fired -- 5 mornings |
+| Windows wake timer, controlled test | machine genuinely asleep across the alarm, no wake |
+| Firmware "Resume by Alarm" | enabled and set, no wake from S3 |
+| Windows wake timer, BIOS F17 | flashed 13 versions forward, identical result |
+
+Every wake recorded across all of it came from a USB device -- the keyboard.
+Check yours before relying on it:
 
 ```powershell
 Get-WinEvent -FilterHashtable @{LogName='System';
@@ -186,38 +187,60 @@ Get-WinEvent -FilterHashtable @{LogName='System';
   Select-String "Wake Source") }
 ```
 
-A working wake shows `Wake Source: Timer`. Only `Device` lines, across
-mornings the task should have run, means the board is ignoring the alarm --
-look for **ErP** and **Resume by Alarm** under the BIOS power settings, since
-ErP cuts the standby power that RTC wake depends on.
+`Wake Source: Timer` means it works. Only `Device` lines, on mornings the task
+should have run, means the board is ignoring the alarm. **ErP** under the BIOS
+power settings is the usual culprit, since it cuts the standby power RTC wake
+depends on -- but it was already disabled here, so do not expect it to be the
+answer.
 
-That failure is survivable, because the wake is not the only trigger. The task
-also runs **on resume from sleep** and **at logon**, one minute after either,
-so a morning the alarm misses is delivered the moment you next touch the
-machine. Both are cheap on a day already delivered -- the marker check exits
-in seconds without translating or posting.
+### What to do when the wake does not work
 
-It also **retries five times at two-minute intervals**. The minute of delay
-turned out not to be enough: a run that began at the instant of a wake died on
-`getaddrinfo failed`, because the resolver was not up yet and the delay had
-been skipped -- `StartWhenAvailable` replays a start missed during a brief
-sleep, and replays it at once. The retries cover that, and every other
-transient failure with it.
+Stop trying to wake the machine and stop it sleeping instead. The
+**Daily Grace keep awake** task holds a system power request from 21:00 until
+the devotional has been delivered, then releases it so the machine sleeps for
+the rest of the night -- typically a couple of hours later than it otherwise
+would. `keep_awake.py` has the detail.
 
-`StartWhenAvailable` is not what saves you here, and it is worth knowing why:
+It watches the job's own log rather than the mailbox. Polling Gmail every
+minute all night is the traffic that got an App Password revoked once already.
+
+**The habit to drop is sleeping the machine by hand at bedtime.** A power
+request cannot override a deliberate sleep, and that is the one thing that
+defeats this. Leave the machine alone and it will sleep itself once the work
+is done.
+
+### The other two triggers
+
+The job also runs **on resume from sleep** and **at logon**, one minute after
+either. These are the safety net for a night the keep-awake task never started
+-- the machine was off at 21:00, say. A morning it misses is then delivered
+the moment you next touch the machine, which is hours better than nothing.
+
+`StartWhenAvailable` is not what saves you, and the reason is worth knowing:
 it resurrects a missed trigger, but once the three-hour repetition window has
-expired there is no trigger left to resurrect. A machine woken at nine in the
-morning did nothing at all, and the day fell through to GitHub six to ten
-hours late. The resume and logon triggers exist precisely because that gap is
-otherwise invisible.
+expired there is no trigger left to resurrect. A machine woken at nine did
+nothing at all, and the day fell through to GitHub six to ten hours late.
 
-One Windows detail the job handles itself: after a wake-timer wake, Windows
-returns an unattended machine to sleep two minutes later -- counting idle time,
-not whether anything is still running. A full run with an uncached translation
-measures about 50 seconds, mostly waiting on the network, so the margin is
-real but not generous. `scheduled_run.py` therefore holds a system power
-request while it works and drops it on the way out. It blocks the idle timer
-only; your own sleep still works, and a crash cannot leave the machine awake.
+The job also **retries five times at two minutes apart**. The one-minute
+trigger delay turned out not to be enough: a run beginning at the instant of a
+wake died on `getaddrinfo failed` because the resolver was not up, the delay
+having been skipped -- `StartWhenAvailable` replays a start missed during a
+brief sleep, and replays it at once.
+
+### Shutdown and signing out
+
+Neither works. The task runs in your logged-on session -- which is how it
+avoids storing your Windows password -- so a machine that is powered off, or
+signed out, has nothing to run it until someone signs in. The logon trigger
+covers that case, a minute after you do.
+
+### One Windows detail the job handles itself
+
+After an unattended wake, Windows returns the machine to sleep two minutes
+later -- counting idle time, not whether anything is still running. A full run
+with an uncached translation measures about 50 seconds, mostly waiting on the
+network, so the margin is real but not generous. `scheduled_run.py` holds a
+system power request while it works and drops it on the way out.
 
 After that, leave it alone. It runs by itself every morning.
 
