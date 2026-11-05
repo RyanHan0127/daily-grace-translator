@@ -1,31 +1,34 @@
 name: Daily Grace
 
-# Checks for a new devotional through the morning and mails the translation
-# to the mailbox it came from. Running often is cheap: the job looks for an
-# earlier delivery before it translates anything, so repeat runs do no work.
+# Checks for a new devotional, translates it, and delivers it. Running often
+# is cheap: the job looks for an earlier delivery before it translates
+# anything, so repeat runs do no work.
+#
+# MANUAL ONLY. The schedule is deliberately gone -- see below.
+#
+# This ran on a dense morning cron (35 runs a day) as the backup to the local
+# scheduled task. Two things retired it.
+#
+# It was never punctual. Measured across every day it delivered, it ran 5h58m,
+# 6h48m, 10h13m and 7h47m late. GitHub's scheduled runs queue behind whatever
+# load the platform is under, and the drops are correlated rather than
+# independent, so the dense retries bought nothing: the whole morning backs up
+# together. The local task's resume and logon triggers now deliver within a
+# minute of the machine being usable, which beats that on every single day
+# measured.
+#
+# It was also a standing risk to the mailbox credential. Each run signs in to
+# Gmail from a datacentre IP that moves between runs, and on 5 Nov 2026 the
+# App Password was revoked mid-morning -- a local run authenticated fine at
+# 11:32 and the same unchanged password was rejected by 11:53. The cause was
+# never proven, but 35 daily logins from rotating datacentre addresses is the
+# pattern Google's heuristics are built to catch, and a stale secret here
+# turns every one of those into a failed authentication.
+#
+# workflow_dispatch is kept: the Actions tab can still run this by hand, which
+# is useful for a morning the machine is genuinely off. If you re-enable the
+# schedule, update the GMAIL_APP_PASSWORD secret first.
 on:
-  schedule:
-    # The devotional arrives at 09:32 UTC, to the minute, every day. The aim
-    # is to deliver the translation shortly after that and well before anyone
-    # is awake to read it -- 7am US Eastern is the deadline that matters.
-    #
-    # Cron here is UTC and takes no account of daylight saving, so a fixed
-    # local time would drift an hour twice a year. Targeting "just after it
-    # arrives" instead is correct in both regimes.
-    #
-    # Dense retries, because GitHub drops scheduled runs: on the first day
-    # this ran, thirteen consecutive slots were skipped and only the
-    # fourteenth fired. Minutes are off the hour, which GitHub recommends --
-    # the top of the hour is the most contended.
-    #
-    # Every 5 minutes -- GitHub's floor -- from just after the email lands
-    # until well past the 7am Eastern deadline. Seventeen attempts before
-    # 11:00 UTC (7am EDT), twenty-nine before 12:00 UTC (7am EST), so the
-    # whole morning fails only if GitHub drops every single one.
-    - cron: "37,42,47,52,57 9 * * *"
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 10,11 * * *"
-    # Half-hourly tail: a late email, or a morning GitHub skipped entirely.
-    - cron: "7,37 12-14 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
