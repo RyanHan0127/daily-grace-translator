@@ -213,6 +213,7 @@ All entry points share one cache.
 | `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
 | `daily_grace.py` | Boilerplate stripping, paragraph and emphasis repair, terminal entry point. |
 | `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
+| `test_markers.py` | Checks the block-marker round trip. `python test_markers.py`. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
 | `install.sh`, `install.ps1` | Installers. |

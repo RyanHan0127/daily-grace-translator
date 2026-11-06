@@ -37,9 +37,21 @@ def translation_path(date_label: str, code: str) -> Path:
     return TRANSLATIONS / code / f"{date_label}.txt"
 
 
+# Bumped when the translation protocol changes in a way that can change the
+# output. v2: numbered block markers replaced "preserve the blank lines".
+PROTOCOL = "v2"
+
+
 def fingerprint(source_text: str) -> str:
-    """Short digest of the cleaned English a translation was made from."""
-    return hashlib.sha256(source_text.encode("utf-8")).hexdigest()[:16]
+    """Short digest of the cleaned English a translation was made from.
+
+    The protocol version is folded in because the prompt is as much an input
+    to a translation as the text is. Without it, a translation cached under
+    the old prompt would be served forever -- carrying the very block-count
+    fault the new prompt exists to prevent.
+    """
+    payload = PROTOCOL + "\n" + source_text
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _fingerprints(code: str) -> dict:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -177,10 +178,13 @@ Follow these rules exactly:
 
 1. Translate the entire text. Never summarize, omit, abridge, or add any
    commentary of your own.
-2. Preserve the structure exactly. Paragraphs are separated by one blank line.
-   Return the same number of paragraphs, separated the same way, in the same
-   order they appear. Never merge, split, or reorder paragraphs -- a quoted
-   verse that comes before its reference must stay before it.
+2. Every paragraph is preceded by a marker alone on its own line, like [[1]]
+   and [[2]]. Reproduce each marker exactly as given, alone on its own line,
+   immediately before your translation of the paragraph that followed it.
+   Keep them in order, invent none, drop none, and translate nothing inside
+   the brackets. One marker, one paragraph: never put two source paragraphs
+   under a single marker, and never reorder them -- a quoted verse that comes
+   before its reference must stay before it.
 3. Emphasis is marked with asterisks: **bold** and *italic*. Reproduce every
    marker, wrapping the words in your translation that carry the emphasis of
    the English words they wrapped. Add no emphasis that is not in the source,
@@ -206,6 +210,90 @@ DEFAULT_OPENAI_MODEL = "gpt-4o"
 
 def language_name(code: str) -> str:
     return LANGUAGE_NAMES.get(code, code)
+
+
+# ---------------------------------------------------------------------------
+# Block markers
+#
+# Rule 2 used to ask the model to preserve the blank lines between paragraphs,
+# and mostly it did -- but blank lines are invisible structure, and asking a
+# model to count them is asking for exactly the failure that showed up twice
+# in one week: 5 Nov came back with a paragraph too many, 6 Nov with one too
+# few. The reading view pairs each English paragraph with its translation, so
+# any mismatch drops the whole day back to undifferentiated text.
+#
+# So stop asking. Each source block goes out wrapped in a numbered marker the
+# model can see and is told to copy, and the translation is rebuilt by index.
+# Two things follow from that. A blank line the model invents *inside* a
+# paragraph stops mattering at all, because the split is on markers rather
+# than on blank lines -- which is the "one too many" case gone outright. And a
+# marker the model drops is detectable by number, instead of silently merging
+# two paragraphs into one.
+# ---------------------------------------------------------------------------
+
+MARKER = "[[{n}]]"
+
+# Anchored to a whole line: a marker is structure, and something that merely
+# looks like one inside a sentence is text.
+MARKER_RE = re.compile(r"^[ \t]*\[\[(\d+)\]\][ \t]*$", re.MULTILINE)
+
+RUN_OF_BLANKS = re.compile(r"\n{3,}")
+
+# A blank line *inside* one marked block. Splitting on markers already keeps
+# the count right, but everything downstream still splits text on blank lines,
+# so an invented one left in place would be counted later and undo the whole
+# point. The two halves are rejoined with a space: the source block was one
+# paragraph of prose, and that is what it goes back to being.
+INNER_BREAK = re.compile(r"\n[ \t]*\n+")
+
+
+def mark_blocks(text: str) -> tuple[str, int]:
+    """Number the paragraphs for the model. Returns the text and the count."""
+    blocks = [b.strip() for b in text.split("\n\n") if b.strip()]
+    marked = "\n\n".join(
+        MARKER.format(n=i) + "\n" + block
+        for i, block in enumerate(blocks, 1)
+    )
+    return marked, len(blocks)
+
+
+def unmark_blocks(reply: str, expected: int) -> str | None:
+    """Rebuild a translation from its markers, or None if it cannot be.
+
+    Returning None rather than guessing is deliberate. The caller falls back
+    to the reply as it arrived, which is the behaviour this code replaces, so
+    a model that ignores the markers is left no worse off than before. A
+    half-understood reply is the one case where a guess could reorder someone's
+    scripture, and there is no version of that worth risking.
+    """
+    found = list(MARKER_RE.finditer(reply))
+    if not found:
+        return None
+
+    blocks: dict[int, str] = {}
+    for i, match in enumerate(found):
+        end = found[i + 1].start() if i + 1 < len(found) else len(reply)
+        body = INNER_BREAK.sub(" ", reply[match.end():end]).strip()
+        if not body:
+            continue
+        number = int(match.group(1))
+        if number in blocks:
+            return None        # a repeated marker means the shape is lost
+        blocks[number] = body
+
+    # Exactly 1..expected, each once, each non-empty -- or give up.
+    if sorted(blocks) != list(range(1, expected + 1)):
+        return None
+    return "\n\n".join(blocks[i] for i in range(1, expected + 1))
+
+
+def strip_markers(text: str) -> str:
+    """Remove markers from a reply that is being used as-is.
+
+    Only reached on the fallback path, and only to be certain a stray `[[4]]`
+    never reaches the family group.
+    """
+    return RUN_OF_BLANKS.sub("\n\n", MARKER_RE.sub("", text)).strip()
 
 
 def translate_claude(text: str, target: str, api_key: str,
@@ -357,11 +445,19 @@ def translate(text: str, target: str, source: str = "en",
         backend, key = "official", api_key
 
     # The LLM backends take the whole devotional in one request: paragraph
-    # structure and consistent register both depend on seeing all of it.
-    if backend == "claude":
-        return translate_claude(text, target, key), "claude"
-    if backend == "openai":
-        return translate_openai(text, target, key), "openai"
+    # structure and consistent register both depend on seeing all of it. The
+    # paragraphs go out numbered, and the reply is rebuilt from those numbers
+    # rather than from its blank lines -- see "Block markers" above.
+    if backend in ("claude", "openai"):
+        marked, count = mark_blocks(text)
+        if backend == "claude":
+            reply = translate_claude(marked, target, key)
+        else:
+            reply = translate_openai(marked, target, key)
+        rebuilt = unmark_blocks(reply, count)
+        if rebuilt is None:
+            return strip_markers(reply), backend
+        return rebuilt, backend
 
     pieces = []
     for piece in chunk(text):
