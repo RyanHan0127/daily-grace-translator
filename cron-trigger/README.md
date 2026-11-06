@@ -16,6 +16,25 @@ The scheduled runs were not queued and waiting — `createdAt` equalled
 `startedAt` on every one, so GitHub was not working through a backlog. It was
 discarding the morning slots outright and dispatching fresh, hours later.
 
+Measured end to end on 6 Nov 2026, with a test trigger armed for 17:15:00 UTC:
+
+| Leg | Result |
+|---|---|
+| Cloudflare cron → Worker | fired 17:15:22 UTC — **22 seconds** |
+| Worker → GitHub dispatch | accepted on the first attempt |
+| GitHub → run started | 0s, completed in 34s |
+| GitHub's own `schedule:` that same day | fired 17:37 UTC, about **8 hours** after its 09:40 slot |
+
+The Worker fired while the machine at home was in the middle of a reboot,
+which is the argument for all of this stated about as plainly as it can be.
+
+One practical note before redeploying: a newly registered cron takes a few
+minutes to propagate. A trigger armed 4½ minutes after a deploy never fired,
+and the identical trigger with 14 minutes of headroom fired 22 seconds late.
+Give a test slot real headroom or it will look broken when it is not — and
+remember that redeploying re-registers every trigger, so adding one test slot
+resets the propagation clock on all of them.
+
 The compute is punctual. Only the clock is broken. So: one HTTPS POST at
 09:40 UTC, the run starts instantly, and the devotional posts by about 09:41
 UTC — 04:41 Eastern. No machine at home, no electricity, nothing to leave
