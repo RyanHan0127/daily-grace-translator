@@ -1,34 +1,58 @@
 name: Daily Grace
 
-# Checks for a new devotional, translates it, and delivers it. Running often
-# is cheap: the job looks for an earlier delivery before it translates
-# anything, so repeat runs do no work.
+# Runs on a sparse morning schedule, and on demand.
 #
-# MANUAL ONLY. The schedule is deliberately gone -- see below.
+# The schedule is a safety net for stretches when the machine that normally
+# delivers this is unattended. It is not the primary path: the
+# local scheduled task delivers around 01:40 Pacific, hours before the first
+# slot here has a realistic chance of running.
 #
-# This ran on a dense morning cron (35 runs a day) as the backup to the local
-# scheduled task. Two things retired it.
+# Why a net at all. The local task runs as an interactive user, so it needs a
+# logged-on session. A power cut, or an update restart that leaves nobody
+# signed in, stops it until someone notices.
+# This workflow depends on none of that -- not the house power, not Windows
+# Update, not the lock screen, not the board that refuses to wake.
 #
-# It was never punctual. Measured across every day it delivered, it ran 5h58m,
-# 6h48m, 10h13m and 7h47m late. GitHub's scheduled runs queue behind whatever
-# load the platform is under, and the drops are correlated rather than
-# independent, so the dense retries bought nothing: the whole morning backs up
-# together. The local task's resume and logon triggers now deliver within a
-# minute of the machine being usable, which beats that on every single day
-# measured.
+# Why it is cheap. autotranslate.py checks the mailbox -- not a state file --
+# before it translates anything, so a run on a morning the local task already
+# delivered finds the marker and exits in about twenty seconds having sent
+# nothing. On a good morning this costs one Gmail login and no model calls.
+# That shared marker is what makes a backup safe: the two paths cannot both
+# send the same morning.
 #
-# It was also a standing risk to the mailbox credential. Each run signs in to
-# Gmail from a datacentre IP that moves between runs, and on 5 Nov 2026 the
-# App Password was revoked mid-morning -- a local run authenticated fine at
-# 11:32 and the same unchanged password was rejected by 11:53. The cause was
-# never proven, but 35 daily logins from rotating datacentre addresses is the
-# pattern Google's heuristics are built to catch, and a stale secret here
-# turns every one of those into a failed authentication.
+# Why it is sparse. This ran on a dense cron, 35 runs a day, until 5 Nov 2026.
+# Two things retired that. It was never punctual: measured across every day it
+# delivered, it ran 5h58m, 6h48m, 10h13m and 7h47m late, because GitHub's
+# scheduled runs queue behind whatever load the platform is under and the
+# drops are correlated rather than independent -- the whole morning backs up
+# together, so the dense retries bought nothing. And it was a standing risk to
+# the mailbox credential: each run signs in to Gmail from a datacentre IP that
+# moves between runs, and on 5 Nov 2026 the App Password was revoked
+# mid-morning -- a local run authenticated fine at 11:32 and the same
+# unchanged password was rejected by 11:53. The cause was never proven, but 35
+# daily logins from rotating datacentre addresses is the pattern Google's
+# heuristics are built to catch. Six slots keep the coverage and cut that
+# volume by a factor of six.
 #
-# workflow_dispatch is kept: the Actions tab can still run this by hand, which
-# is useful for a morning the machine is genuinely off. If you re-enable the
-# schedule, update the GMAIL_APP_PASSWORD secret first.
+# Lateness is the reason this is not the primary, and the reason it is still
+# worth having: six hours late only ever happens on a morning that would
+# otherwise have been silent.
+#
+# WHEN THE MACHINE IS ATTENDED AGAIN: delete the schedule block below. The local task is the
+# punctual path and does not need this.
 on:
+  schedule:
+    # UTC. The devotional lands around 09:32 UTC, and the local task should
+    # have delivered by 09:40. First slot just after that, then spread across
+    # the morning so a later slot can run near its nominal time once any
+    # backlog clears. UTC does not observe daylight
+    # saving, so these slots hold all year.
+    - cron: "45 9 * * *"
+    - cron: "0 11 * * *"
+    - cron: "0 13 * * *"
+    - cron: "0 15 * * *"
+    - cron: "0 17 * * *"
+    - cron: "0 19 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

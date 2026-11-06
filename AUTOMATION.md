@@ -234,6 +234,38 @@ avoids storing your Windows password -- so a machine that is powered off, or
 signed out, has nothing to run it until someone signs in. The logon trigger
 covers that case, a minute after you do.
 
+### Leaving it for weeks
+
+A long absence is a different problem from a night, and "just leave it" is not
+the answer. On AC the machine sleeps 15 minutes after you stop touching it
+(`STANDBYIDLE` = 0x384), and nothing wakes it — so you get one delivered
+morning and then silence until someone comes home. Before a trip:
+
+```
+powercfg /change standby-timeout-ac 0
+```
+
+The display can still sleep; it is system sleep that has to stop. That costs
+roughly $25–30 of electricity over a long absence, and it makes the keep-awake task
+redundant but harmless — it holds a request that changes nothing and drops it
+after delivery.
+
+Two failures the local task cannot survive unattended, both ending with nobody
+signed in:
+
+- **A power cut.** The machine comes back to the lock screen, and an
+  interactive task has no session to run in.
+- **A Windows Update restart.** Active hours here are 8am–1am, so Windows
+  restarts in the 1am–8am window the delivery sits in. Automatic sign-in after
+  an update normally restores the session — `AutoLogonSID` is set under
+  `Winlogon` and no `DisableAutomaticRestartSignOn` policy is present — and
+  "normally" is thin cover over a long absence. Confirm the toggle under
+  Settings → Accounts → Sign-in options before you go.
+
+Neither is fixable from a thousand miles away. That is the whole argument for
+arming GitHub's sparse schedule while the machine is unattended — see "Why
+GitHub is only the backup".
+
 ### One Windows detail the job handles itself
 
 After an unattended wake, Windows returns the machine to sleep two minutes
@@ -300,6 +332,20 @@ only beat a one-in-three failure rate if the attempts fail *independently*,
 and these don't — GitHub's scheduler backs up for hours, so every slot in the
 window fails together. Twenty-nine attempts inside one outage is one attempt.
 
-Hence a local task as the primary trigger. GitHub stays enabled because its
-failure mode — a busy scheduler — is unrelated to the local one's, which is a
-machine that is switched off.
+Hence a local task as the primary trigger — and no amount of dense cron is an
+answer to a dense GitHub outage. The 35-run schedule was retired on 5 Nov 2026
+for that reason and for a second one: 35 daily Gmail logins from rotating
+datacentre addresses is a standing risk to the App Password, which was in fact
+revoked that same morning.
+
+Six slots a day went back in its place, armed for as long as the machine is
+unattended. The arithmetic is different for a backup than
+for a primary. Its failure mode — a busy scheduler — is unrelated to the local
+one's, which is a machine with nobody signed in to it. The delivery marker
+lives in the mailbox rather than in a state file, so the two paths can never
+both send the same morning, and a run on a morning that already delivered
+finds the marker and exits in about twenty seconds having sent nothing. Six
+hours late only ever happens on a morning that would otherwise have been
+silent.
+
+Delete the schedule block from the workflow once the machine is attended again.
