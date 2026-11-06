@@ -236,35 +236,50 @@ covers that case, a minute after you do.
 
 ### Leaving it for weeks
 
-A long absence is a different problem from a night, and "just leave it" is not
-the answer. On AC the machine sleeps 15 minutes after you stop touching it
-(`STANDBYIDLE` = 0x384), and nothing wakes it — so you get one delivered
-morning and then silence until someone comes home. Before a trip:
+Turn the machine off. There is nothing to leave running.
+
+`cron-trigger/` holds a Cloudflare Worker that sends one HTTPS POST to
+GitHub's dispatch API at 09:40 UTC. GitHub starts the run with zero seconds of
+lag — measured, four times out of four — so the devotional posts by about
+04:41 Eastern. That is what the machine at home was managing, without the
+machine at home, for free and on no electricity.
+
+`cron-trigger/README.md` has the token scopes and the deploy steps. The one
+thing worth repeating here: give the GitHub token an expiry well past the
+longest stretch the machine will be unattended. A token that dies
+mid-absence fails silently, logging `HTTP 401` into a dashboard nobody is
+reading.
+
+#### If you would rather leave the machine on
+
+The local task is still the punctual path when someone is home, and it can
+carry an absence too — but not by being left alone. On AC the machine sleeps
+15 minutes after you stop touching it (`STANDBYIDLE` = 0x384) and nothing
+wakes it, so you get one delivered morning and then silence:
 
 ```
 powercfg /change standby-timeout-ac 0
 ```
 
-The display can still sleep; it is system sleep that has to stop. That costs
-roughly $25–30 of electricity over a long absence, and it makes the keep-awake task
-redundant but harmless — it holds a request that changes nothing and drops it
-after delivery.
+That closes the only route to sleep this board has: `powercfg -a` reports S3 as
+the sole state available, with hibernate, hybrid sleep, fast startup and Modern
+Standby all unavailable. Confirmed over a full night — 21 hours of unbroken
+uptime, no `kernel-power 42`, and the 01:30 calendar trigger delivering at
+01:40 with nobody awake. Costs roughly $25–30 over a long absence.
 
-Two failures the local task cannot survive unattended, both ending with nobody
+Two failures it still cannot survive unattended, both ending with nobody
 signed in:
 
-- **A power cut.** The machine comes back to the lock screen, and an
-  interactive task has no session to run in.
+- **A power cut.** The machine returns to the lock screen, and an interactive
+  task has no session to run in.
 - **A Windows Update restart.** Active hours here are 8am–1am, so Windows
-  restarts in the 1am–8am window the delivery sits in. Automatic sign-in after
-  an update normally restores the session — `AutoLogonSID` is set under
+  restarts inside the 1am–8am window the delivery sits in. Automatic sign-in
+  after an update normally restores the session — `AutoLogonSID` is set under
   `Winlogon` and no `DisableAutomaticRestartSignOn` policy is present — and
-  "normally" is thin cover over a long absence. Confirm the toggle under
-  Settings → Accounts → Sign-in options before you go.
+  "normally" is thin cover over a long absence.
 
-Neither is fixable from a thousand miles away. That is the whole argument for
-arming GitHub's sparse schedule while the machine is unattended — see "Why
-GitHub is only the backup".
+Neither is fixable from a thousand miles away. That is the argument for the
+Worker over this.
 
 ### One Windows detail the job handles itself
 
@@ -347,5 +362,13 @@ both send the same morning, and a run on a morning that already delivered
 finds the marker and exits in about twenty seconds having sent nothing. Six
 hours late only ever happens on a morning that would otherwise have been
 silent.
+
+One distinction is worth holding onto: all of the above is about GitHub's
+`schedule:` event, not about GitHub. An API dispatch to the same workflow
+starts in zero seconds, every time, and `cron-trigger/` is built on precisely
+that difference. So while the machine is away GitHub *is* the primary — a
+Cloudflare Worker supplies the punctuality `schedule:` cannot — and the six
+slots stay armed behind it for the one case the Worker cannot cover, which is
+the Worker being what broke.
 
 Delete the schedule block from the workflow once the machine is attended again.

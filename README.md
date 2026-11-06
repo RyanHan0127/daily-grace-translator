@@ -206,7 +206,8 @@ All entry points share one cache.
 | `install_task.ps1` | Registers the punctual Windows scheduled task. |
 | `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
 | `keep_awake.py` | Holds the machine awake overnight, for a board that will not wake. |
-| `.github/workflows/` | The backup schedule, on GitHub Actions. |
+| `.github/workflows/` | The job on GitHub Actions: manual, plus a sparse backstop schedule. |
+| `cron-trigger/` | Cloudflare Worker that dispatches that workflow on time, so no machine need be left on. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |
 | `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text, emphasis extraction. |

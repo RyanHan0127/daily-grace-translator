@@ -1,0 +1,31 @@
+name = "daily-grace-cron"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+# Non-secret configuration. The token is NOT here -- it is set with
+# `wrangler secret put GITHUB_TOKEN`, so it never lands in git.
+[vars]
+GITHUB_REPO = "RyanHan0127/daily-grace-translator"
+WORKFLOW_FILE = "daily-grace.yml"
+GIT_REF = "main"
+
+# UTC, always -- Cloudflare does not do local time, which is a feature here:
+# the devotional arrives on a fixed UTC schedule regardless of where anyone
+# is standing or what daylight saving is doing.
+#
+# It lands around 09:32 UTC. The first dispatch is at 09:40, far enough
+# behind to be sure it is there; the run starts instantly and posts by about
+# 09:41, which is 04:41 Eastern. The other two cover a devotional that
+# arrives late, and cost almost nothing because a run on an already-delivered
+# morning reads the mailbox marker and exits in about twenty seconds.
+#
+# Three is the Free plan's ceiling on cron triggers per Worker. The sparse
+# GitHub `schedule:` block is still armed behind these as a backstop, for the
+# case where this Worker is the thing that broke.
+[triggers]
+crons = ["40 9 * * *", "20 10 * * *", "30 11 * * *"]
+
+# Keep logs, so `wrangler tail` and the dashboard can answer "did it fire?"
+# months later. Without this a failed morning leaves no trace.
+[observability]
+enabled = true
