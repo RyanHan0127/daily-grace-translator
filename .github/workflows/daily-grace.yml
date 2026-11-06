@@ -42,14 +42,19 @@ name: Daily Grace
 # punctual path and does not need this.
 on:
   schedule:
-    # UTC. The devotional lands around 09:32 UTC, and the local task should
-    # have delivered by 09:40. First slot just after that, then spread across
-    # the morning so a later slot can run near its nominal time once any
-    # backlog clears. UTC does not observe daylight
-    # saving, so these slots hold all year.
-    - cron: "45 9 * * *"
-    - cron: "0 11 * * *"
-    - cron: "0 13 * * *"
+    # UTC. The devotional lands around 09:32 UTC and the local task marks the
+    # mailbox by about 09:41. The first slot deliberately waits until 10:30 --
+    # the two paths are serialised only by that marker, and a slot five
+    # minutes behind the local run could read the mailbox before the marker
+    # landed and post a second copy into a family group. Fifty minutes of
+    # margin costs nothing: on a morning the local task is dead, GitHub's
+    # drift is measured in hours, not minutes.
+    #
+    # UTC does not observe daylight saving, so these slots hold all year;
+    # the margins above are wide enough to absorb the local-time shift.
+    - cron: "30 10 * * *"
+    - cron: "0 12 * * *"
+    - cron: "30 13 * * *"
     - cron: "0 15 * * *"
     - cron: "0 17 * * *"
     - cron: "0 19 * * *"
