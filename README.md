@@ -208,6 +208,7 @@ All entry points share one cache.
 | `keep_awake.py` | Holds the machine awake overnight, for a board that will not wake. |
 | `.github/workflows/` | The job on GitHub Actions: manual, plus a sparse backstop schedule. |
 | `cron-trigger/` | Cloudflare Worker that dispatches that workflow on time, so no machine need be left on. |
+| `AWAY.md` | Runbook for when the delivery machine is unattended: what to check and how to repair it, all from a browser. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |
 | `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
