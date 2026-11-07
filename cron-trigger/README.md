@@ -127,9 +127,16 @@ Three cron triggers, which is the Free plan's ceiling per Worker:
 
 | UTC | Eastern |
 |---|---|
-| 09:40 | 04:40 |
-| 10:20 | 05:20 |
-| 11:30 | 06:30 |
+| 09:55 | 04:56 |
+| 10:30 | 05:31 |
+| 11:30 | 06:31 |
+
+These are timed from when Gmail actually **received** each devotional, read
+off IMAP `INTERNALDATE` — not from the `Date` header the sender stamps, which
+runs 3 to 17 minutes earlier. Measured receive times: 09:36, 09:35, 09:39,
+09:37, 09:45 UTC. The first version of this file put the primary slot at
+09:40, inside that window; it caught four mornings by luck and missed 7 Nov by
+five minutes, costing that day its punctuality. 09:55 clears the range.
 
 The second and third are for a devotional that arrives late. They are nearly
 free: `autotranslate.py` checks the mailbox for a delivery marker before it
