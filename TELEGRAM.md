@@ -79,10 +79,17 @@ TELEGRAM_CHAT_ID=-1001234567890
 | Where | Name | Value |
 |---|---|---|
 | **Secrets** | `TELEGRAM_BOT_TOKEN` | the token |
-| **Variables** | `TELEGRAM_CHAT_ID` | the id |
+| **Secrets** | `TELEGRAM_CHAT_ID` | the id |
 
-The token is a credential and belongs in Secrets. The chat id is not, and
-putting it in Variables means you can read it back to check it.
+Both go under the `Daily Devotional Translator` environment (repo
+**Settings** → **Environments**), not repository secrets: the job names the
+environment, so only its secrets reach the run.
+
+The token is the credential: anyone holding it can post as the bot. The chat
+id alone cannot read or post to the group, but it identifies a family chat,
+and every value the job reads from Variables is printed in plain text in the
+run log -- which anyone can read on a public repository. Secrets are masked
+as `***`. (A `TELEGRAM_CHAT_ID` variable still works, as a fallback.)
 
 ## 5. Test
 
