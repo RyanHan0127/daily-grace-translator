@@ -10,12 +10,13 @@ far from the desk is only fixable if it is fixable from a browser.
 
 ## How it works now, in four lines
 
-1. A Cloudflare Worker fires at **09:55 UTC** and sends one HTTPS POST to
-   GitHub, with retries at 10:30 and 11:30.
+1. A Cloudflare Worker fires at **06:00 Eastern** and sends one HTTPS POST to
+   GitHub, with retries at 06:30 and 07:30. It follows daylight saving by
+   itself.
 2. GitHub Actions starts the run immediately — measured at zero seconds, every
-   time — fetches the devotional over IMAP, translates it, and posts to the
-   family Telegram group.
-3. It lands around **04:56 Eastern**.
+   time — reads the devotional from josephprince.org (the email if the site
+   fails), translates it, and posts to the family Telegram group.
+3. It lands around **06:01 Eastern**.
 4. A delivery marker goes into the `Daily Grace` Gmail label, so the retries
    and GitHub's own backstop schedule find it and do nothing.
 
@@ -38,7 +39,7 @@ is gone. If it says `token : MISSING`, skip to *The dispatch token* below.
 **2. Did GitHub run anything?**
 <https://github.com/RyanHan0127/daily-grace-translator/actions>
 
-Each morning should show runs at roughly 09:55, 10:30 and 11:30 UTC. Open the
+Each morning should show runs at roughly 06:00, 06:30 and 07:30 Eastern. Open the
 newest one and read the `Fetch, translate and deliver` step — the log says in
 plain words what happened. `already delivered: nothing to do` means it worked
 earlier. Anything red is the real answer, and the four known causes are below.

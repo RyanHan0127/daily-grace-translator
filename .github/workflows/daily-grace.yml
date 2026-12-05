@@ -42,17 +42,12 @@ name: Daily Grace
 # punctual path and does not need this.
 on:
   schedule:
-    # UTC. The devotional lands around 09:32 UTC and the local task marks the
-    # mailbox by about 09:41. The first slot deliberately waits until 10:30 --
-    # the two paths are serialised only by that marker, and a slot five
-    # minutes behind the local run could read the mailbox before the marker
-    # landed and post a second copy into a family group. Fifty minutes of
-    # margin costs nothing: on a morning the local task is dead, GitHub's
-    # drift is measured in hours, not minutes.
-    #
-    # UTC does not observe daylight saving, so these slots hold all year;
-    # the margins above are wide enough to absorb the local-time shift.
-    - cron: "30 10 * * *"
+    # UTC. The devotional is posted at 06:00 Eastern by the Cloudflare Worker
+    # (cron-trigger/), which is 11:00 UTC in winter and 10:00 in summer. No
+    # slot here may be earlier than that delivery in either season, or a
+    # rare punctual run would post before 06:00 -- so the first is 12:00 UTC,
+    # 07:00 Eastern in winter. Lateness costs nothing here: these only matter
+    # on a morning the Worker failed, and GitHub's drift is measured in hours.
     - cron: "0 12 * * *"
     - cron: "30 13 * * *"
     - cron: "0 15 * * *"

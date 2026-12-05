@@ -9,30 +9,32 @@ GITHUB_REPO = "RyanHan0127/daily-grace-translator"
 WORKFLOW_FILE = "daily-grace.yml"
 GIT_REF = "main"
 
-# UTC, always -- Cloudflare does not do local time, which is a feature here:
-# the devotional arrives on a fixed UTC schedule regardless of where anyone
-# is standing or what daylight saving is doing.
-#
-# These are set from when Gmail actually RECEIVED each devotional, read off
-# IMAP INTERNALDATE, not from the Date header the sender stamps. Those differ
-# by +3 to +17 minutes, and scheduling off the header is how the first version
-# of this file ended up wrong:
-#
-#   2 Nov 09:36   3 Nov 09:35   4 Nov 09:39   5 Nov 09:37   7 Nov 09:45
-#
-# The window is roughly 09:35-09:46, so the original 09:40 primary sat inside
-# it. It caught 2-5 Nov by luck and missed 7 Nov by five minutes, which cost
-# that morning its punctuality -- the 10:20 retry delivered instead, at 05:20
-# Eastern rather than 04:45.
-#
-# 09:55 clears the whole observed range with room for a slower-than-usual
-# hand-off, and still lands before 05:00 Eastern. The later two cover a sender
-# running late; the devotional has never needed them, but a morning the first
-# slot misses is a morning nobody is awake to notice.
-[triggers]
-crons = ["55 9 * * *", "30 10 * * *", "30 11 * * *"]
+# When the devotional is posted, on the family's clock. 06:00 is the delivery;
+# 06:30 and 07:30 are retries for a morning the website is late, and cost
+# about twenty seconds each when the day is already delivered.
+TIME_ZONE = "America/New_York"
+LOCAL_SLOTS = "06:00,06:30,07:30"
 
-# Keep logs, so `wrangler tail` and the dashboard can answer "did it fire?"
-# months later. Without this a failed morning leaves no trace.
+# Cloudflare's cron is UTC-only, and the slots above move against UTC twice a
+# year. So these are both seasons' UTC times together, and src/index.js
+# dispatches only on the ones that land on a slot in TIME_ZONE:
+#
+#   UTC     winter (EST, UTC-5)   summer (EDT, UTC-4)
+#   10:00   05:00  skip           06:00  deliver
+#   10:30   05:30  skip           06:30  retry
+#   11:00   06:00  deliver        07:00  skip
+#   11:30   06:30  retry          07:30  retry
+#   12:30   07:30  retry          08:30  skip
+#
+# No edit is needed when the clocks change. To move the delivery, change
+# LOCAL_SLOTS and make sure every slot, in both seasons, has a cron here.
+#
+# History: these used to chase the newsletter email, firing at 09:55 UTC
+# (about 04:55 Eastern) because it was received between 09:35 and 09:46 UTC.
+# The devotional now comes from the website, and is posted at a fixed hour
+# the family chose rather than as early as it exists.
+[triggers]
+crons = ["0 10,11 * * *", "30 10,11,12 * * *"]
+
 [observability]
 enabled = true

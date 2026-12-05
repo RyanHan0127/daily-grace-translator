@@ -36,9 +36,9 @@ remember that redeploying re-registers every trigger, so adding one test slot
 resets the propagation clock on all of them.
 
 The compute is punctual. Only the clock is broken. So: one HTTPS POST at
-09:40 UTC, the run starts instantly, and the devotional posts by about 09:41
-UTC — 04:41 Eastern. No machine at home, no electricity, nothing to leave
-switched on.
+06:00 Eastern, the run starts instantly, and the devotional posts about a
+minute later. No machine at home, no electricity, nothing to leave switched
+on.
 
 ## What holds which secret
 
@@ -123,25 +123,35 @@ endpoint that could fire the workflow would hand the internet a button.
 
 ## Coverage
 
-Three cron triggers, which is the Free plan's ceiling per Worker:
+The devotional posts at **06:00 Eastern**, all year, with retries at 06:30
+and 07:30 for a morning the website is late. Those slots are `LOCAL_SLOTS` in
+`TIME_ZONE`, in `wrangler.toml`.
 
-| UTC | Eastern |
-|---|---|
-| 09:55 | 04:56 |
-| 10:30 | 05:31 |
-| 11:30 | 06:31 |
+Cloudflare's cron is UTC-only, and 06:00 Eastern is 11:00 UTC in winter but
+10:00 UTC in summer. So the crons cover both seasons' UTC times, and the
+Worker dispatches only on the firings that land on a slot; the others log
+`skip:` and do nothing. Nothing needs editing when the clocks change.
 
-These are timed from when Gmail actually **received** each devotional, read
-off IMAP `INTERNALDATE` — not from the `Date` header the sender stamps, which
-runs 3 to 17 minutes earlier. Measured receive times: 09:36, 09:35, 09:39,
-09:37, 09:45 UTC. The first version of this file put the primary slot at
-09:40, inside that window; it caught four mornings by luck and missed 7 Nov by
-five minutes, costing that day its punctuality. 09:55 clears the range.
+| UTC | Winter (EST) | Summer (EDT) |
+|---|---|---|
+| 10:00 | 05:00 skip | **06:00** |
+| 10:30 | 05:30 skip | 06:30 |
+| 11:00 | **06:00** | 07:00 skip |
+| 11:30 | 06:30 | 07:30 |
+| 12:30 | 07:30 | 08:30 skip |
 
-The second and third are for a devotional that arrives late. They are nearly
-free: `autotranslate.py` checks the mailbox for a delivery marker before it
-spends anything, so a run on a morning that already delivered exits in about
-twenty seconds having sent nothing.
+That is two cron expressions — `0 10,11 * * *` and `30 10,11,12 * * *` —
+inside the Free plan's limit of three per Worker.
+
+The retries are nearly free: `autotranslate.py` checks for a delivery marker
+before it spends anything, so a run on a morning that already delivered
+exits in about twenty seconds having sent nothing.
+
+Until December 2026 these chased the newsletter email instead, firing at
+09:55 UTC because Gmail received it between 09:35 and 09:46 UTC (read off
+IMAP `INTERNALDATE`; the sender's `Date` header runs 3 to 17 minutes early).
+The devotional now comes from the website, and is posted at an hour the
+family chose rather than as early as it exists.
 
 The sparse GitHub `schedule:` block stays armed behind all three, for the one
 case these cannot cover — this Worker being the thing that broke.

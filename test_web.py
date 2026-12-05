@@ -263,9 +263,33 @@ try:
     check("an unexpected bug in the website path still falls back",
           msg["source"], "email")
 
-    msg, _ = pick(web_ok, email_ok, today=date(2026, 12, 6))
-    check("yesterday's post is normal before today's goes up",
+    def email_yesterday(count):
+        calls.append("email")
+        return [{"date_label": "2026-12-05", "body": "e"}]
+
+    def email_today(count):
+        calls.append("email")
+        return [{"date_label": "2026-12-06", "body": "e"}]
+
+    msg, _ = pick(web_ok, email_yesterday, today=date(2026, 12, 6))
+    check("site and email both on yesterday's -> website, nothing newer",
+          (msg["source"], calls), ("website", ["web", "email"]))
+
+    msg, lines = pick(web_ok, email_today, today=date(2026, 12, 6))
+    check("site not posted yet but the email has today's -> email",
+          (msg["source"], msg["date_label"]), ("email", "2026-12-06"))
+    check("... and the log says so", "has not posted 2026-12-06" in lines[0], True)
+
+    msg, lines = pick(web_ok, email_down, today=date(2026, 12, 6))
+    check("site not posted yet and the email is down -> website, no error",
           msg["source"], "website")
+
+    msg, _ = pick(web_ok, email_today, today=date(2026, 12, 5))
+    check("site already has today's -> the email is not even read",
+          calls, ["web"])
+
+    msg, _ = pick(web_ok, email_today, env="website", today=date(2026, 12, 6))
+    check("DEVOTIONAL_SOURCE=website never consults the email", calls, ["web"])
 
     msg, lines = pick(web_ok, email_ok, today=date(2026, 12, 7))
     check("a post two days old means the site stalled -> email",

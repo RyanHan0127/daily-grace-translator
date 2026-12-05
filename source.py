@@ -14,6 +14,13 @@ The website counts as failed, and the email is tried, when:
     up, the newest is yesterday's, which is normal; two days old means the
     site has stopped updating while the email may not have.
 
+And one case where the website works but the email is checked anyway: the
+site has not posted today's devotional yet. The family gets it at a fixed
+hour, so if the email already carries today's, it is used rather than
+making them wait for the site. Both are dated the same way (the devotional's
+US date; the email lands mid-morning UTC), so the delivery marker cannot
+tell them apart and the same day is never posted twice.
+
 DEVOTIONAL_SOURCE overrides the choice: "website" or "email" uses only that
 one, with no fallback. Unset, or "auto", is the behaviour above. It exists so
 a bad morning can be steered from GitHub's settings page alone.
@@ -88,6 +95,19 @@ def fetch_messages(count: int = 1, log: Callable[[str], None] = _quiet,
         except FetchError as email_exc:
             raise FetchError(f"Both sources failed. Website: {reason}. "
                              f"Email: {email_exc}") from email_exc
+
+    newest = messages[0]["date_label"]
+    if count == 1 and chosen == "auto" and newest < today.isoformat():
+        try:
+            emails = fetch_daily_grace.fetch_messages(1)
+        except FetchError as exc:
+            log(f"source            : website (today's is not posted yet, "
+                f"and the email could not be read: {exc})")
+            return messages
+        if emails[0]["date_label"] > newest:
+            log(f"source            : email (the website has not posted "
+                f"{emails[0]['date_label']} yet)")
+            return _tag(emails, "email")
 
     log(f"source            : website ({messages[0]['url']})")
     return messages

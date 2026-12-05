@@ -10,9 +10,14 @@
  * discarding the morning slots and dispatching fresh hours afterwards.
  *
  * So the compute is fine and only the clock is broken. This replaces the
- * clock. One HTTPS POST at 09:40 UTC starts the run immediately, and the
- * devotional posts around 04:41 Eastern -- which is what the machine at home
- * was doing, without the machine at home.
+ * clock. One HTTPS POST starts the run immediately, and the devotional posts
+ * a minute later.
+ *
+ * It posts at 06:00 Eastern, all year. Cloudflare's cron is UTC-only, and
+ * 06:00 Eastern is 11:00 UTC in winter but 10:00 UTC in summer, so the cron
+ * fires at both and this decides which one counts: it dispatches only when
+ * the slot is one of LOCAL_SLOTS in TIME_ZONE. The other firing logs a skip.
+ * Nobody has to edit anything when the clocks change.
  *
  * What this deliberately does not hold. The mailbox password, the model key
  * and the bot token stay in GitHub's secrets and never come here. The only
@@ -24,6 +29,25 @@
 
 const GITHUB_API = "https://api.github.com";
 const ATTEMPTS = 3;
+
+/** "HH:MM" of a moment, on the wall clock of `timeZone`. */
+function localTime(ms, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (type) => parts.find((p) => p.type === type).value;
+  return `${get("hour")}:${get("minute")}`;
+}
+
+function slots(env) {
+  return (env.LOCAL_SLOTS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 /** Ask GitHub to start the workflow. Returns a plain result, never throws. */
 async function dispatch(env) {
@@ -89,6 +113,17 @@ export default {
    * delivered exits in about twenty seconds having sent nothing.
    */
   async scheduled(event, env) {
+    // scheduledTime is the slot itself, not when the Worker woke up -- the
+    // cron can fire twenty seconds late, which must not move it off "06:00".
+    const local = localTime(event.scheduledTime, env.TIME_ZONE);
+    if (!slots(env).includes(local)) {
+      console.log(
+        `skip: ${local} ${env.TIME_ZONE} is not a delivery slot ` +
+          `(${env.LOCAL_SLOTS}); this is the other side of daylight saving`
+      );
+      return;
+    }
+
     const result = await dispatch(env);
     if (!result.ok) {
       // Surfacing the failure makes it visible to `wrangler tail` and to
@@ -113,6 +148,8 @@ export default {
       `workflow : ${env.WORKFLOW_FILE}`,
       `ref      : ${env.GIT_REF}`,
       `token    : ${env.GITHUB_TOKEN ? "configured" : "MISSING"}`,
+      `slots    : ${env.LOCAL_SLOTS} ${env.TIME_ZONE}`,
+      `now      : ${localTime(Date.now(), env.TIME_ZONE)} ${env.TIME_ZONE}`,
       "",
       "This endpoint reports status only. It does not dispatch.",
     ];
