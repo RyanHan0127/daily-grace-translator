@@ -4,6 +4,16 @@ Set this up once and the devotional arrives in your inbox, already in Russian,
 before you open your laptop. Nothing to launch, nothing to run, nothing to
 copy and paste.
 
+> **How it runs today (December 2026).** The devotional is read from
+> josephprince.org, with the email as fallback, and posted to Telegram at
+> **06:00 Eastern** by GitHub Actions, started by the Cloudflare Worker in
+> [`cron-trigger/`](cron-trigger/) — the punctual path, needing no machine.
+> GitHub's own `schedule:` is a backstop behind it. The machine-based setup
+> below still works and is how this began, but the table that follows
+> describes that era: if you run the local task alongside the Worker, it
+> fires at its own time and will post before 06:00. See the README's
+> *Automatic delivery* for the current picture.
+
 Two triggers run the same job, and either one on its own is enough:
 
 | Trigger | Fires | Role |

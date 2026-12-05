@@ -33,12 +33,14 @@ answers with HTTP 429, so the keyless path is no longer dependable.
   post page marks its title, verse and reference, so it needs none of the
   email repairs below. Images and their captions are dropped, and the text
   ends at the book credit. If the site is down, has changed its layout, or has
-  not posted for two days, the email is read instead (`source.py`).
-- **Delivers itself.** Each morning the translated devotional is posted to a
-  Telegram group before anyone is awake to ask for it. Nothing to open.
+  not posted for two days — or has not posted today's yet while the email
+  already has it — the email is read instead (`source.py`).
+- **Delivers itself.** At 06:00 Eastern each morning the translated
+  devotional is posted to a Telegram group. Nothing to open.
 - **Pulls the last 7 days** in one press, newest in the centre and the week
   listed down the side; click any day to read it.
-- **Strips the newsletter furniture** — tracking links, book promotions,
+- **Strips the newsletter furniture** from the email fallback — tracking
+  links, book promotions,
   the offer blocks, the pastor's sign-off note, unsubscribe footer, and postal
   address. The book credit that closes the devotional is **kept**, and doubles
   as the stopping point: everything below it belongs to the newsletter.
@@ -66,41 +68,43 @@ without anyone opening email at all. Email delivery to one or more inboxes is
 still supported; `DELIVER_TO=none` turns it off and leaves Telegram as the only
 destination.
 
-A **scheduled task on your own machine** runs the job. Through the morning it
-asks, every few minutes, whether a new devotional has arrived and whether it
-has already been delivered; if the answers are yes and no it translates and
-delivers, and otherwise exits having done nothing.
+**At 06:00 Eastern every morning**, a Cloudflare Worker
+([`cron-trigger/`](cron-trigger/)) starts the job on GitHub Actions. The job
+reads the devotional from josephprince.org — or from the newsletter email, if
+the site fails or has not posted today's yet — translates it, and posts it to
+the group about a minute later. Retries at 06:30 and 07:30 cover a late
+morning. Cloudflare's scheduler only speaks UTC, so the Worker fires at both
+the winter and the summer UTC times and dispatches on whichever is 06:00 in
+New York; nobody edits anything when the clocks change.
 
-Getting that to fire on time turned out to be the hard part, and the answer is
-specific to the machine. This board ignores every wake alarm it is given —
-Windows' own, armed and visible in `powercfg /waketimers`, and the firmware's
-`Resume by Alarm`, on two BIOS versions thirteen releases apart. So rather
-than wake the machine, a second task **holds it awake** from the evening until
-the devotional has been delivered, then releases it to sleep for the rest of
-the night. The job also runs **on resume and at logon** as a safety net, and
-**retries five times** on a transient failure such as a resolver that is not
-up yet.
+Why a Worker, and not GitHub's own `schedule:`: every day it delivered,
+GitHub's schedule ran between six and ten hours late. Scheduled runs queue
+behind the platform's load, and the drops are correlated rather than
+independent, so dense retries bought nothing — and they signed in to Gmail
+from moving datacentre IPs often enough to get the App Password revoked once.
+An API dispatch, by contrast, starts in zero seconds, every time measured.
+A sparse `schedule:` remains as a backstop for the morning the Worker itself
+breaks, with no slot before 07:00 Eastern. [AUTOMATION.md](AUTOMATION.md) and
+[cron-trigger/README.md](cron-trigger/README.md) have the measurements.
 
-**GitHub Actions is manual-only.** The workflow is still there and can be run
-from the Actions tab for a morning the machine is genuinely off, but its
-schedule is retired: every day it delivered, it ran between six and ten hours
-late, because scheduled runs queue behind the platform's load and the drops
-are correlated rather than independent — so dense retries bought nothing. It
-also signs in to Gmail from datacentre IPs that move between runs, which is
-poor company for an App Password. [AUTOMATION.md](AUTOMATION.md) has the
-measurements.
+The job can also run from a **scheduled task on your own machine**
+(`install_task.ps1`). That was the first version, and the machine story is in
+AUTOMATION.md: this board ignores every wake alarm it is given, so a second
+task holds it awake until the devotional is delivered. It runs at its own
+time, so turn it off if the Worker is delivering, or it will post first.
 
-There is no state file. Each delivery is recorded in the mailbox it came from —
-as an `X-Daily-Grace: <date>` header on the sent email, or, when email is off,
-as a one-line note filed into a label and never transmitted. The job searches
-for that marker before doing any work. That makes it idempotent, so both
-triggers can run freely, and self-healing, because a failed delivery leaves no
-marker and the next run retries.
+There is no state file. Each delivery is recorded in your Gmail mailbox — as
+an `X-Daily-Grace: <date>` header on the sent email, or, when email is off, as
+a one-line note filed into a label and never transmitted. The job searches for
+that marker before doing any work. That makes it idempotent, so every trigger
+and retry can run freely, and self-healing, because a failed delivery leaves
+no marker and the next run retries.
 
 ## Requirements
 
 - Python 3.9+
-- A Gmail account that receives the devotional
+- A Gmail account subscribed to the devotional — it holds the delivery
+  record, and its copy of the email is the fallback when the website fails
 - A Google App Password (2-Step Verification must be on)
 - A Claude or OpenAI key, in practice — see above
 
@@ -216,7 +220,7 @@ All entry points share one cache.
 | `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
 | `keep_awake.py` | Holds the machine awake overnight, for a board that will not wake. |
 | `.github/workflows/` | The job on GitHub Actions: manual, plus a sparse backstop schedule. |
-| `cron-trigger/` | Cloudflare Worker that dispatches that workflow on time, so no machine need be left on. |
+| `cron-trigger/` | Cloudflare Worker that starts that workflow at 06:00 Eastern, all year, so no machine need be left on. |
 | `AWAY.md` | Runbook for when the delivery machine is unattended: what to check and how to repair it, all from a browser. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |
@@ -236,6 +240,15 @@ All entry points share one cache.
 ## Design notes
 
 The interesting problems were not the fetching.
+
+**The website needed none of what follows.** Its post page labels the title,
+verse and reference, and every paragraph is a real `<p>`. So website text
+skips the email repairs entirely — they would do harm: a paragraph ending
+"(John 6:23)" with no full stop would be glued onto the next. Images go, along
+with the italic caption paragraph the site puts under them, and the text ends
+at the book credit even mid-paragraph. Checked against 27 consecutive posts:
+all parse, all end at the credit. The notes below are about the email, which
+is now the fallback.
 
 **The email's paragraphs are broken twice over.** Paragraphs are split
 mid-sentence wherever a bold span starts — one lands directly after an opening
@@ -285,13 +298,19 @@ stray triple asterisks, and the book credit present on every one.
   whitelists exactly two routes, so `.env` cannot be served.
 - Devotional text is sent to whichever translator you configure — Anthropic,
   OpenAI, or Google — unless you select English, which sends nothing anywhere.
-- Scheduled runs log where a delivery went with the address masked, because
-  Actions logs are readable by anyone who can see the repository.
-- Fetched emails and translations are gitignored; this repository contains code
-  only and redistributes none of the devotional content.
+- Actions logs are public on this repository, so everything the job reads
+  from GitHub that identifies anyone — the Gmail address and password, the
+  model key, the bot token and the Telegram chat id — is a secret, which the
+  logs mask as `***`. Email recipients are masked too, and a scheduled run
+  never prints the devotional.
+- Fetched devotionals and translations are gitignored, and the tests use
+  made-up text; this repository contains code only and redistributes none of
+  the devotional content.
 
 ## Notes
 
 The devotional is written and published by Joseph Prince Ministries. This is a
-personal reading tool for mail you already subscribe to; it does not scrape,
-rehost, or redistribute anything.
+personal reading tool for a devotional you already subscribe to: it reads the
+one public page posted each day — two requests per run (the listing and the
+post), and a handful of runs a morning — and translates it for a family group. It does not crawl the site, and
+this repository does not rehost or republish the devotional.
