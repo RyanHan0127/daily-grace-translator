@@ -1,6 +1,7 @@
 # Daily Grace
 
-Fetches the **Daily Grace Inspiration** devotional email, strips it back to just
+Fetches the **Daily Grace Inspiration** devotional from josephprince.org (or,
+if the site cannot be read, from the newsletter email), strips it back to just
 the devotional, translates it, and delivers it — to a Telegram group each
 morning, or to a small local reading view, a terminal command, or a Claude Code
 slash command.
@@ -11,7 +12,8 @@ into a translator.
 
 ```mermaid
 flowchart LR
-    G["Gmail<br/>IMAP, read-only"] --> S["Strip<br/>promos, notes, footers"]
+    W["josephprince.org<br/>the post itself"] --> T
+    G["Gmail<br/>fallback, IMAP read-only"] --> S["Strip<br/>promos, notes, footers"]
     S --> R["Repair<br/>paragraphs and emphasis"]
     R --> T["Translate<br/>Claude · ChatGPT · Google"]
     T --> M["Telegram<br/>the family group, each morning"]
@@ -25,6 +27,13 @@ answers with HTTP 429, so the keyless path is no longer dependable.
 
 ## What it does
 
+- **Reads the website first.** The devotional is posted to
+  josephprince.org every day, and the post is the source of truth: some
+  mornings the newsletter email never arrives, but the post is still up. The
+  post page marks its title, verse and reference, so it needs none of the
+  email repairs below. Images and their captions are dropped, and the text
+  ends at the book credit. If the site is down, has changed its layout, or has
+  not posted for two days, the email is read instead (`source.py`).
 - **Delivers itself.** Each morning the translated devotional is posted to a
   Telegram group before anyone is awake to ask for it. Nothing to open.
 - **Pulls the last 7 days** in one press, newest in the centre and the week
@@ -211,10 +220,13 @@ All entry points share one cache.
 | `AWAY.md` | Runbook for when the delivery machine is unattended: what to check and how to repair it, all from a browser. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |
-| `fetch_daily_grace.py` | IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
+| `source.py` | Chooses the source: the website, or the email if the website fails. |
+| `fetch_web.py` | Reads the devotional from josephprince.org. `python fetch_web.py` prints today's. |
+| `fetch_daily_grace.py` | The email fallback: IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
 | `daily_grace.py` | Boilerplate stripping, paragraph and emphasis repair, terminal entry point. |
 | `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
 | `test_markers.py` | Checks the block-marker round trip. `python test_markers.py`. |
+| `test_web.py` | Checks the website reader and the fallback, offline. `python test_web.py`. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
 | `install.sh`, `install.ps1` | Installers. |

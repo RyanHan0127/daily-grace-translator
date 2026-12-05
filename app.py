@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 
 import daily_grace
 import fetch_daily_grace
+import source
 import store
 import translate as translator
 from fetch_daily_grace import FetchError
@@ -123,7 +124,7 @@ def translate_day(message: dict, code: str, api_key: str | None) -> dict:
     date_label = message["date_label"]
 
     # Always needed, cached or not: structure is detected against the English.
-    cleaned = daily_grace.strip_boilerplate(message["body"])
+    cleaned = daily_grace.cleaned_text(message)
 
     digest = store.fingerprint(cleaned)
     translated = store.read(date_label, code, digest)
@@ -153,7 +154,7 @@ def translate_day(message: dict, code: str, api_key: str | None) -> dict:
 
 def build(language: str, days: int) -> dict:
     days = max(1, min(days, MAX_DAYS))
-    messages = fetch_daily_grace.fetch_messages(days)
+    messages = source.fetch_messages(days)
 
     try:
         fetch_daily_grace.load_env()

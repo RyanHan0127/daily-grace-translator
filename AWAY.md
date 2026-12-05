@@ -92,10 +92,24 @@ environment — the code falls back to it on its own.
 *Symptom:* the log says `newest devotional :` with yesterday's date, on every
 run of the morning.
 
-Then nothing is broken here; the sender is late or has stopped. The retries at
-10:30 and 11:30 cover a late one. Worth knowing: the arrival window is
-09:35–09:46 UTC, and these emails are *not* spam-filtered — Gmail's Spam
-folder was empty when checked. If one is missing it genuinely was not sent.
+The devotional is read from josephprince.org first, so a missing email no
+longer matters. The `source :` line says which one was used. If it says
+`website`, the site has not posted today's yet; the retries and GitHub's own
+backstop slots pick it up once it does. If it says `email (website failed:
+...)`, the reason is on that line. An email that never came is the case the
+website was added for. Worth knowing: the email's arrival window is
+09:35–09:46 UTC, and the emails are *not* spam-filtered — Gmail's Spam folder
+was empty when checked.
+
+### The website reads wrong
+
+*Symptom:* the family group gets something that is clearly not the
+devotional, or is missing parts of it. The site has probably changed its
+layout in a way the checks did not catch.
+
+*Fix:* repo **Settings** → **Secrets and variables** → **Actions** →
+**Variables** → new repository variable `DEVOTIONAL_SOURCE` = `email`. Every
+run from then on reads the email instead, until the variable is deleted.
 
 ## Asking Claude for help from the browser
 

@@ -115,6 +115,11 @@ jobs:
           # unset the devotional is still emailed.
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          # Where the devotional is read from. Unset is "auto": the website,
+          # and the newsletter email if the website fails. "email" or
+          # "website" forces one source with no fallback -- set it as a
+          # repository variable to steer a bad morning from a browser.
+          DEVOTIONAL_SOURCE: ${{ vars.DEVOTIONAL_SOURCE }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           # Passed through the environment rather than interpolated into the

@@ -1,4 +1,4 @@
-"""The autonomous job: fetch, translate, and mail the devotional to yourself.
+"""The autonomous job: fetch, translate, and deliver the devotional.
 
     python autotranslate.py                 # the real thing
     python autotranslate.py --dry-run       # translate and print, send nothing
@@ -14,6 +14,10 @@ built to be safe to run far more often than the devotional arrives:
     to keep in sync, and a failed send simply retries on the next run.
   * It never prints the devotional unless asked, so scheduled logs stay free
     of content.
+
+The devotional is read from josephprince.org, with the newsletter email as
+the fallback (source.py). Gmail is still required either way: the delivery
+marker lives in the mailbox.
 
 Credentials come from the environment (or a local .env):
 
@@ -31,6 +35,7 @@ import sys
 import daily_grace
 import fetch_daily_grace as fetcher
 import mailer
+import source
 import store
 import telegram
 import translate as translator
@@ -63,8 +68,9 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
             "put an address back in DELIVER_TO."
         )
 
-    # 1. What is the newest devotional?
-    messages = fetcher.fetch_messages(1)
+    # 1. What is the newest devotional? The website first, the email if the
+    #    website cannot be read (see source.py).
+    messages = source.fetch_messages(1, log=log)
     message = messages[0]
     date_label = message["date_label"]
     log(f"newest devotional : {date_label}")
@@ -78,13 +84,13 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
             return 0
         log("not yet delivered : continuing")
 
-    # 3. Strip it back to the devotional itself.
-    cleaned = daily_grace.strip_boilerplate(message["body"])
+    # 3. Strip it back to the devotional itself. Website text arrives clean.
+    cleaned = daily_grace.cleaned_text(message)
     source_blocks = len(daily_grace.split_blocks(cleaned))
     log(f"cleaned           : {len(cleaned)} chars, {source_blocks} paragraphs")
     if len(cleaned) < 500:
-        log("warning           : that is suspiciously short; the email template "
-            "may have changed")
+        log("warning           : that is suspiciously short; the "
+            f"{message.get('source', 'email')} layout may have changed")
 
     # 4. Translate, reusing an earlier translation if one exists.
     digest = store.fingerprint(cleaned)

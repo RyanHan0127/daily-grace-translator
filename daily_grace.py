@@ -16,9 +16,7 @@ restructures their template, this is the part that will need updating.
 from __future__ import annotations
 
 import argparse
-import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -27,7 +25,6 @@ import store
 import translate as translator
 
 HERE = Path(__file__).resolve().parent
-FETCHER = HERE / "fetch_daily_grace.py"
 
 # Everything from the first line matching one of these is footer. The
 # pastor's note sits above them, so it survives the cut.
@@ -269,37 +266,31 @@ def strip_boilerplate(text: str) -> str:
     return body.strip()
 
 
+def cleaned_text(message: dict) -> str:
+    """The devotional, ready to translate, whichever source it came from.
+
+    The website's text arrives already clean, and the email repairs below
+    would damage it -- they assume hard-wrapped lines and paragraphs split at
+    bold spans, neither of which the website has. Only email text goes
+    through strip_boilerplate.
+    """
+    return message.get("cleaned") or strip_boilerplate(message["body"])
+
+
 def fetch(source: Path | None) -> tuple[str, str, dict]:
     """Return (text, date_label, metadata)."""
     if source:
         label = re.sub(r"^source-", "", source.stem)
         return source.read_text(encoding="utf-8"), label, {"source": str(source)}
 
-    result = subprocess.run(
-        [sys.executable, str(FETCHER)],
-        capture_output=True, text=True, encoding="utf-8",
-    )
-
-    line = (result.stdout or "").strip().splitlines()
-    if not line:
-        raise SystemExit(
-            "The fetcher produced no output.\n"
-            + (result.stderr or "").strip()
-        )
-
+    # Imported here: source.py imports this module.
+    import source as devotional_source
+    from fetch_daily_grace import FetchError
     try:
-        info = json.loads(line[-1])
-    except ValueError:
-        raise SystemExit(
-            "Could not parse the fetcher's output:\n"
-            + (result.stdout or "") + (result.stderr or "")
-        )
-
-    if not info.get("ok"):
-        raise SystemExit(f"Fetch failed: {info.get('error', 'unknown error')}")
-
-    path = Path(info["source_path"])
-    return path.read_text(encoding="utf-8"), info["date_label"], info
+        message = devotional_source.fetch_messages(1, log=print)[0]
+    except FetchError as exc:
+        raise SystemExit(f"Fetch failed: {exc}")
+    return message["body"], message["date_label"], message
 
 
 def main() -> None:
@@ -309,16 +300,16 @@ def main() -> None:
     parser.add_argument("-l", "--language", default="Russian")
     parser.add_argument("--no-clipboard", action="store_true")
     parser.add_argument("--source", type=Path,
-                        help="Use an already-fetched text file instead of Gmail.")
+                        help="Use an already-fetched text file instead of fetching.")
     parser.add_argument("--fresh", action="store_true",
                         help="Re-translate even if this day is already cached.")
     args = parser.parse_args()
 
     raw, date_label, info = fetch(args.source)
     if info.get("subject"):
-        print(f"email:      {info['subject']}")
+        print(f"devotional: {info['subject']}")
 
-    cleaned = strip_boilerplate(raw)
+    cleaned = info.get("cleaned") or strip_boilerplate(raw)
     print(f"devotional: {len(cleaned)} chars (from {len(raw)} raw)")
     if len(cleaned) < 200:
         print("warning: that is suspiciously short -- the email template may "
