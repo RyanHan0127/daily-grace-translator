@@ -56,7 +56,7 @@ crons = ["0 10,11 * * *", "30 10,11,12 * * *"]
 # Delivery records and cached translations (see src/pipeline.js).
 [[kv_namespaces]]
 binding = "STATE"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "38a965067eba4fd0ba714c043122ba29"
 
 [observability]
 enabled = true
