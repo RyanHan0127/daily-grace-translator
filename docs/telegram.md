@@ -51,7 +51,7 @@ Then, on whichever machine holds the token — not necessarily one in the group
 — in the project folder:
 
 ```bash
-python3 telegram.py --discover
+python3 local/telegram.py --discover
 ```
 
 It prints every chat the bot can see:
@@ -80,7 +80,7 @@ The token is the credential: anyone holding it can post as the bot. The chat
 id alone cannot read or post to the group, but it identifies a family chat,
 so it is a secret too. Neither ever appears in the Worker's logs.
 
-(For the local tools, the same two names in `.env` let `python3 telegram.py
+(For the local tools, the same two names in `.env` let `python3 local/telegram.py
 --test` post a test message.)
 
 ## More than one group
@@ -100,7 +100,7 @@ list several groups. **English** is the cleaned original: no translation, no
 model call, no cost. A plain list, `["-100…", "-200…"]`, is all English. Ids
 work as strings or numbers. A single plain chat id, with no JSON, also works:
 that group gets `TARGET_LANGUAGE` (Russian unless changed in
-`cron-trigger/wrangler.toml`).
+`worker/wrangler.toml`).
 
 Each group keeps its own delivery record in the Worker's storage, so a group
 that fails one morning is retried by the next run without the others getting
@@ -114,7 +114,7 @@ For each new group: add the bot to it, then find its chat id. The simplest way
 without a terminal is Telegram Web -- open the group at
 <https://web.telegram.org/a/> and the id is the number at the end of the
 address, after the `#`, minus sign included. With the repository on a
-computer, `python3 telegram.py --discover` lists every chat the bot can see.
+computer, `python3 local/telegram.py --discover` lists every chat the bot can see.
 
 ## 5. Test
 

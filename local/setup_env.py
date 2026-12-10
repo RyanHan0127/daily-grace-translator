@@ -34,7 +34,7 @@ FIELDS = [
      "Optional. From https://platform.openai.com/api-keys -- note that a "
      "ChatGPT Plus\n    subscription does NOT include API access."),
     ("TELEGRAM_BOT_TOKEN", "Telegram bot token", True,
-     "Optional. From @BotFather in Telegram. See TELEGRAM.md."),
+     "Optional. From @BotFather in Telegram. See docs/telegram.md."),
     ("TELEGRAM_CHAT_ID", "Telegram chat id", False,
      "Optional, and negative for groups. Leave blank for now if you don't\n"
      "    know it -- `python telegram.py --discover` finds it once the token\n"
@@ -133,8 +133,8 @@ def verify() -> int:
     failures = 0
 
     sys.path.insert(0, str(HERE))
-    import fetch_daily_grace as fetcher
-    from fetch_daily_grace import FetchError
+    import fetch_email as fetcher
+    from fetch_email import FetchError
 
     print("Gmail (IMAP read) ... ", end="", flush=True)
     try:
@@ -225,7 +225,7 @@ def main() -> int:
 
     # Load whatever is now on disk before verifying.
     sys.path.insert(0, str(HERE))
-    import fetch_daily_grace as fetcher
+    import fetch_email as fetcher
     for key in ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "ANTHROPIC_API_KEY",
                 "OPENAI_API_KEY", "TRANSLATOR"):
         os.environ.pop(key, None)

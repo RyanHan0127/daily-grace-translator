@@ -84,7 +84,7 @@ website's newest devotional is from ... days ago`.
 
 *Fix:* nothing to set. If the site is down, the 06:30 and 07:30 retries try
 again, and **Deliver now** works any time later. A layout change needs the
-reader in `cron-trigger/src/site.js` updated -- a job for a Claude Code
+reader in `worker/src/site.js` updated -- a job for a Claude Code
 session pointed at this repository.
 
 ### Cloudflare stopped a run for using too much CPU
@@ -100,5 +100,5 @@ Pages** → **Plans**. Then **Deliver now**.
 ## Asking Claude for help from the browser
 
 Point a Claude Code session at this repository and describe what you see on
-the status page or the Test page. `cron-trigger/README.md` explains how the
+the status page or the Test page. [worker/README.md](../worker/README.md) explains how the
 Worker is built and deployed.

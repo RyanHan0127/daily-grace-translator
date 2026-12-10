@@ -1,4 +1,4 @@
-"""Checks on reading the devotional from the website. Run: python test_web.py
+"""Checks on reading the devotional from the website. Run: python3 tests/test_web.py
 
 No framework and no network, to match test_markers.py. The HTML below copies
 the structure of josephprince.org's pages -- the class names, the column div,
@@ -9,13 +9,17 @@ this repository is public, and the devotionals are not ours to republish.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+
+# The modules under test live one folder up, in local/.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from datetime import date, datetime
 
 import daily_grace
-import fetch_daily_grace
+import fetch_email
 import fetch_web
 import source
-from fetch_daily_grace import FetchError
+from fetch_email import FetchError
 
 ok = fails = 0
 
@@ -235,7 +239,7 @@ def email_down(count):
 def pick(web, email, env="", today=date(2026, 12, 5)):
     calls.clear()
     fetch_web.fetch_messages = web
-    fetch_daily_grace.fetch_messages = email
+    fetch_email.fetch_messages = email
     if env:
         source.os.environ["DEVOTIONAL_SOURCE"] = env
     else:
@@ -247,7 +251,7 @@ def pick(web, email, env="", today=date(2026, 12, 5)):
         source.os.environ.pop("DEVOTIONAL_SOURCE", None)
 
 
-real_web, real_email = fetch_web.fetch_messages, fetch_daily_grace.fetch_messages
+real_web, real_email = fetch_web.fetch_messages, fetch_email.fetch_messages
 try:
     msg, lines = pick(web_ok, email_ok)
     check("website first, email untouched", (msg["source"], calls),
@@ -310,7 +314,7 @@ try:
            lambda: pick(web_ok, email_ok, env="websight"), FetchError,
            "not one of")
 finally:
-    fetch_web.fetch_messages, fetch_daily_grace.fetch_messages = real_web, real_email
+    fetch_web.fetch_messages, fetch_email.fetch_messages = real_web, real_email
 
 print()
 print(f"{ok} passed, {fails} failed")

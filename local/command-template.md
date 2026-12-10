@@ -11,7 +11,7 @@ Fetch the most recent **Daily Grace Inspiration** devotional from Gmail, transla
 ## Step 1 — Fetch
 
 ```
-{{PYTHON}} "{{PKG_DIR}}/fetch_daily_grace.py"
+{{PYTHON}} "{{PKG_DIR}}/fetch_email.py"
 ```
 
 The script pulls the newest email from `no-reply@josephprince.org` with subject `Daily Grace Inspiration` over IMAP, opens the mailbox read-only (so it never marks the mail as read), writes the plain text to a UTF-8 file, and prints a JSON summary.
@@ -20,7 +20,7 @@ It prints exactly one JSON object. On success: `ok: true` plus `subject`, `date_
 
 If `ok` is false, show the user the `error` verbatim and stop — do not improvise a different sender, subject, or source. The common cases:
 
-- **Missing credentials** — walk them through Step 0 in `{{PKG_DIR}}/README.md`. They must generate the App Password and write the `.env` themselves; never ask them to paste it into chat, and never type a password into any field on their behalf.
+- **Missing credentials** — walk them through *Setup* in `{{PKG_DIR}}/README.md`. They must generate the App Password and write the `.env` themselves; never ask them to paste it into chat, and never type a password into any field on their behalf.
 - **Login rejected** — usually the account password was used instead of an App Password, 2-Step Verification is off, or IMAP is disabled in Gmail settings.
 - **No email found** — say so plainly. Do not fall back to an older devotional or a different newsletter.
 

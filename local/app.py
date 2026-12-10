@@ -27,11 +27,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import daily_grace
-import fetch_daily_grace
+import fetch_email
 import source
 import store
 import translate as translator
-from fetch_daily_grace import FetchError
+from fetch_email import FetchError
 
 HERE = Path(__file__).resolve().parent
 INDEX = HERE / "index.html"
@@ -157,7 +157,7 @@ def build(language: str, days: int) -> dict:
     messages = source.fetch_messages(days)
 
     try:
-        fetch_daily_grace.load_env()
+        fetch_email.load_env()
     except FetchError:
         pass
     api_key = os.environ.get("GOOGLE_TRANSLATE_API_KEY", "").strip() or None

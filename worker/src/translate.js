@@ -1,10 +1,10 @@
 /**
- * Translate the devotional with Claude. A port of translate.py's Claude path.
+ * Translate the devotional with Claude. A port of local/translate.py's Claude path.
  *
  * English is the original and costs nothing: it is handed back unchanged.
  * Every other language goes out in one request with numbered paragraph
  * markers, and comes back rebuilt from those numbers rather than from blank
- * lines -- see "Block markers" in translate.py for the two mornings that
+ * lines -- see "Block markers" in local/translate.py for the two mornings that
  * taught that.
  */
 

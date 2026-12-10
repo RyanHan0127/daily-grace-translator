@@ -1,4 +1,4 @@
-"""Checks on the block-marker round trip. Run: python test_markers.py
+"""Checks on the block-marker round trip. Run: python3 tests/test_markers.py
 
 No framework and no dependencies, to match the rest of the repo. These exist
 because the function they cover is the kind that looks obviously correct and
@@ -9,6 +9,10 @@ block for the next blank-line split downstream to find.
 """
 
 import sys
+from pathlib import Path
+
+# The modules under test live one folder up, in local/.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import translate
 

@@ -328,7 +328,7 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-    import fetch_daily_grace as fetcher
+    import fetch_email as fetcher
     try:
         fetcher.load_env()
     except fetcher.FetchError:

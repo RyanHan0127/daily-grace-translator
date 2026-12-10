@@ -19,10 +19,11 @@ flowchart LR
 
 There are two halves:
 
-- **The morning delivery** — a Cloudflare Worker in JavaScript
-  ([`cron-trigger/`](cron-trigger/)). This is what the groups get.
-- **Local tools** — Python, standard library only: a reading view for the
-  past week, a terminal command, and a Claude Code slash command.
+- **The morning delivery** — a Cloudflare Worker in JavaScript, in
+  [`worker/`](worker/). This is what the groups get.
+- **Local tools** — Python, standard library only, in [`local/`](local/): a
+  reading view for the past week, a terminal command, and a Claude Code slash
+  command. Optional; see [local/README.md](local/README.md).
 
 ## The morning delivery
 
@@ -45,7 +46,7 @@ There are two halves:
   second one.
 - **Many groups, many languages.** The groups are one secret, JSON grouped by
   language — `{"Russian": [...], "English": [...]}`. See
-  [TELEGRAM.md](TELEGRAM.md#more-than-one-group).
+  [docs/telegram.md](docs/telegram.md#more-than-one-group).
 - **Checkable from a phone.** A status page reports the configuration and the
   last delivery, and triggers nothing. An optional `/run` page, off unless a
   `RUN_KEY` secret is set, can test the whole job without posting or deliver
@@ -53,146 +54,33 @@ There are two halves:
 
 | Doc | For |
 |---|---|
-| [AUTOMATION.md](AUTOMATION.md) | Setting it up from scratch. |
-| [TELEGRAM.md](TELEGRAM.md) | The bot, chat ids, and several groups. |
-| [AWAY.md](AWAY.md) | A morning that goes wrong: what to check and fix, from a phone. |
-| [cron-trigger/README.md](cron-trigger/README.md) | How the Worker is built, configured, tested and deployed. |
+| [docs/setup.md](docs/setup.md) | Setting it up from scratch. |
+| [docs/telegram.md](docs/telegram.md) | The bot, chat ids, and several groups. |
+| [docs/runbook.md](docs/runbook.md) | A morning that goes wrong: what to check and fix, from a phone. |
+| [worker/README.md](worker/README.md) | How the Worker is built, configured, tested and deployed. |
 
 It took three versions to get here — a Windows scheduled task on a machine
 that would not wake, then GitHub Actions, whose scheduled runs started six to
 ten hours late and once posted at 00:35, then GitHub triggered on time by the
 Worker — before the Worker took the whole job in December 2026.
-[cron-trigger/README.md](cron-trigger/README.md) has the measurements; the
+[worker/README.md](worker/README.md) has the measurements; the
 earlier versions are in the git history.
 
-## The local tools
-
-Optional. The groups get the devotional without any of this.
-
-- **Reading view** — the last 7 days in one press, newest in the centre and
-  the week down the side; click any day to read it.
-- **Terminal** — prints today's devotional, translated, and copies it.
-- **Claude Code** — a `/daily-grace` slash command.
-- **Translates** to Russian by default, or any of eight other languages, with
-  **English — original** to skip translation entirely.
-- **Caches everything** as plain `.txt` files, keyed by a fingerprint of the
-  cleaned English. Re-pressing is instant.
-- **Reads the website first, the email as a fallback.** If the site is down,
-  has changed its layout, or has not posted today's yet while the email
-  already has it, the newsletter is read from Gmail instead (`source.py`) —
-  stripped of its tracking links, promotions and footers, with its broken
-  paragraphs repaired. The mailbox is opened read-only.
-
-### Requirements
-
-- Python 3.9+
-- A Claude or OpenAI key, in practice: as of October 2026 Google's free
-  translation endpoint answers with HTTP 429, so the keyless path is no
-  longer dependable.
-- Optional: a Gmail account subscribed to the devotional and a Google App
-  Password, for the email fallback.
-- Optional: Claude Code, for the `/daily-grace` command.
-
-### Setup
-
-```bash
-git clone https://github.com/RyanHan0127/daily-grace-translator.git
-cd daily-grace-translator
-./install.sh          # macOS/Linux
-```
-
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
-```
-
-Then fill in `.env` with the setup helper. It prompts for each value, hides
-secrets as you type, writes `.env`, and tries the credentials so you know
-straight away whether they work:
-
-```bash
-python3 setup_env.py            # or: python3 setup_env.py --check
-pip install anthropic           # or: pip install openai -- whichever key you set
-```
-
-(Editing `.env` by hand works just as well — copy `.env.example`.) For the
-email fallback, turn on 2-Step Verification and create an App Password at
-<https://myaccount.google.com/apppasswords>: a single-purpose key that only
-grants mail access and can be revoked on its own. `.env` is gitignored and
-never leaves your machine.
-
-macOS users: see [SETUP-MAC.md](SETUP-MAC.md) for a step-by-step walkthrough,
-including the Gatekeeper warnings that trip up unsigned scripts.
-
-### Usage
-
-**Reading view** — the week, in a browser:
-
-```bash
-python3 app.py
-```
-
-Opens at `http://localhost:8765`. Also reachable at
-`http://daily-grace.localhost:8765` in Chrome, Edge, Opera, Brave and Firefox
-(not Safari, which defers to the system resolver).
-
-**Terminal** — prints the devotional and copies it:
-
-```bash
-python3 daily_grace.py                 # Russian
-python3 daily_grace.py -l Korean
-python3 daily_grace.py -l English      # no translation, just cleaned
-python3 daily_grace.py --fresh         # ignore the cache for today
-```
-
-**Claude Code**:
+## Project layout
 
 ```
-/daily-grace
-/daily-grace spanish
+daily-grace-translator/
+├── worker/     the morning delivery: a Cloudflare Worker (JavaScript) and its tests
+├── local/      optional tools for your own computer: reading view, terminal, slash command (Python)
+└── docs/       setup, Telegram groups, and the runbook for a bad morning
 ```
-
-### Why the translator matters
-
-Google Translate does not know that English *Psalm 103* is *Псалом 102* in the
-Russian Synodal Bible, drifts between formal and informal address inside a
-paragraph, and renders "devotional" as *молитва* (prayer). A model given the
-translation brief in `translate.py` does not.
-
-Locally, set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env`: the reading
-view and the terminal command both pick it up, and share one cache. Whichever
-key is present wins; `TRANSLATOR` forces one, `CLAUDE_MODEL` picks the model.
-The Worker uses the same brief, ported to JavaScript, with its own
-`ANTHROPIC_API_KEY` secret and the model set in `cron-trigger/wrangler.toml`
-(`claude-haiku-5-5`, about a tenth of a cent per translation).
-
-## Project structure
-
-| File | Role |
-|---|---|
-| `cron-trigger/` | The Cloudflare Worker: site → translate → Telegram at 06:00 Eastern, with its tests. Its own README lists its files. |
-| `AUTOMATION.md`, `TELEGRAM.md`, `AWAY.md` | Setting up the morning delivery, the Telegram side, and the runbook. |
-| `app.py` | Local web server for the reading view. Loopback only; one page and one API route. |
-| `index.html` | The reading view. |
-| `daily_grace.py` | Terminal entry point; boilerplate stripping, paragraph and emphasis repair. |
-| `source.py` | Chooses the source for the local tools: the website, or the email if the website fails. |
-| `fetch_web.py` | Reads the devotional from josephprince.org. `python3 fetch_web.py` prints today's. |
-| `fetch_daily_grace.py` | The email fallback: IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
-| `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
-| `store.py` | Where translations live, and the fingerprinted cache. |
-| `telegram.py` | Local helpers: `--discover` lists the chats the bot can see, `--test` posts a test message. |
-| `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
-| `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
-| `test_web.py`, `test_markers.py` | Offline checks for the website reader and the paragraph markers. |
-| `install.sh`, `install.ps1` | Installers. |
-| `command-template.md` | Source for the Claude Code slash command. |
-| `translations/<lang>/<date>.txt` | Local output. Gitignored. |
 
 ## Design notes
 
 The interesting problems were not the fetching.
 
 **One reader, two languages.** The Worker's site reader is a literal port of
-`fetch_web.py`, and a test checks it produces byte-identical output to the
+`local/fetch_web.py`, and a test checks it produces byte-identical output to the
 Python on 27 real posts. It parses only the cards on the listing and the
 article on the post, not the ~200 KB of menus and scripts around them: that
 brings it to about a millisecond, inside the Free plan's 10 ms of CPU per

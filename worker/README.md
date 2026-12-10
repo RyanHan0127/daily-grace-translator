@@ -17,7 +17,7 @@ account.
 |---|---|
 | `src/index.js` | Entry points: the cron (06:00/06:30/07:30 Eastern, DST-aware), the status page, the `/run` form. |
 | `src/pipeline.js` | The job: which groups still need today's, translate once per language, post, record. |
-| `src/site.js` | Reads the listing and the post from josephprince.org. A port of `fetch_web.py`. |
+| `src/site.js` | Reads the listing and the post from josephprince.org. A port of `local/fetch_web.py`. |
 | `src/text.js` | HTML tokenizer, whitespace and emphasis repair, the book-credit cut. Ports of the Python originals. |
 | `src/translate.js` | The translation brief, numbered paragraph markers, the Claude call (Anthropic SDK). |
 | `src/telegram.js` | The `TELEGRAM_CHAT_ID` JSON, Telegram HTML formatting, splitting, posting. |
@@ -38,7 +38,7 @@ Secrets are set in the dashboard (**Workers & Pages** → `daily-grace-cron` →
 |---|---|
 | `ANTHROPIC_API_KEY` | Translation. console.anthropic.com → API Keys. |
 | `TELEGRAM_BOT_TOKEN` | @BotFather → `/mybots` → the bot → API Token. |
-| `TELEGRAM_CHAT_ID` | JSON, chat ids by language: `{"Russian": ["-100…"], "English": ["-100…"]}`. See [TELEGRAM.md](../TELEGRAM.md). |
+| `TELEGRAM_CHAT_ID` | JSON, chat ids by language: `{"Russian": ["-100…"], "English": ["-100…"]}`. See [docs/telegram.md](../docs/telegram.md). |
 | `RUN_KEY` | Optional. Any long random string; turns on the `/run` form. |
 
 Storage is the `STATE` KV namespace bound in `wrangler.toml`:
@@ -69,7 +69,7 @@ Needs Node 18+ and a Cloudflare API token from the **Edit Cloudflare
 Workers** template (Account resources: your account; no zone policy needed).
 
 ```bash
-cd cron-trigger
+cd worker
 npm install
 npm test                                  # 89 offline checks
 CLOUDFLARE_API_TOKEN=... npx wrangler@4.40.0 deploy

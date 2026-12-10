@@ -49,8 +49,8 @@ from datetime import datetime
 from html.parser import HTMLParser
 
 import daily_grace
-import fetch_daily_grace as fetcher
-from fetch_daily_grace import FetchError
+import fetch_email as fetcher
+from fetch_email import FetchError
 
 BASE = "https://www.josephprince.org"
 LISTING = BASE + "/blog/daily-grace-inspirations"
@@ -358,7 +358,7 @@ def assemble(post: dict, when: datetime) -> str:
 
 
 # --------------------------------------------------------------------------
-# Public interface -- the same shape fetch_daily_grace.fetch_messages returns.
+# Public interface -- the same shape fetch_email.fetch_messages returns.
 # --------------------------------------------------------------------------
 
 def fetch_messages(count: int = 1) -> list[dict]:

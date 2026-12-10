@@ -32,9 +32,9 @@ import os
 from datetime import datetime, timezone
 from typing import Callable
 
-import fetch_daily_grace
+import fetch_email
 import fetch_web
-from fetch_daily_grace import FetchError
+from fetch_email import FetchError
 
 STALE_AFTER_DAYS = 1
 
@@ -78,7 +78,7 @@ def fetch_messages(count: int = 1, log: Callable[[str], None] = _quiet,
 
     if chosen == "email":
         log("source            : email (DEVOTIONAL_SOURCE=email)")
-        return _tag(fetch_daily_grace.fetch_messages(count), "email")
+        return _tag(fetch_email.fetch_messages(count), "email")
 
     try:
         messages = _from_website(count, today)
@@ -91,7 +91,7 @@ def fetch_messages(count: int = 1, log: Callable[[str], None] = _quiet,
         reason = str(exc) or type(exc).__name__
         log(f"source            : email (website failed: {reason})")
         try:
-            return _tag(fetch_daily_grace.fetch_messages(count), "email")
+            return _tag(fetch_email.fetch_messages(count), "email")
         except FetchError as email_exc:
             raise FetchError(f"Both sources failed. Website: {reason}. "
                              f"Email: {email_exc}") from email_exc
@@ -99,7 +99,7 @@ def fetch_messages(count: int = 1, log: Callable[[str], None] = _quiet,
     newest = messages[0]["date_label"]
     if count == 1 and chosen == "auto" and newest < today.isoformat():
         try:
-            emails = fetch_daily_grace.fetch_messages(1)
+            emails = fetch_email.fetch_messages(1)
         except FetchError as exc:
             log(f"source            : website (today's is not posted yet, "
                 f"and the email could not be read: {exc})")

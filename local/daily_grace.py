@@ -285,7 +285,7 @@ def fetch(source: Path | None) -> tuple[str, str, dict]:
 
     # Imported here: source.py imports this module.
     import source as devotional_source
-    from fetch_daily_grace import FetchError
+    from fetch_email import FetchError
     try:
         message = devotional_source.fetch_messages(1, log=print)[0]
     except FetchError as exc:
@@ -316,10 +316,10 @@ def main() -> None:
               "have changed. Check the raw text before trusting this.")
 
     # Read the optional API key the same way the fetcher reads credentials.
-    import fetch_daily_grace  # noqa: E402  (imported for its .env loading)
+    import fetch_email  # noqa: E402  (imported for its .env loading)
     try:
-        fetch_daily_grace.load_env()
-    except fetch_daily_grace.FetchError:
+        fetch_email.load_env()
+    except fetch_email.FetchError:
         pass  # Missing Gmail creds don't matter when --source was used.
     import os
     api_key = os.environ.get("GOOGLE_TRANSLATE_API_KEY", "").strip() or None

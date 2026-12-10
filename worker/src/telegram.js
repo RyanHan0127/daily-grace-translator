@@ -1,6 +1,6 @@
 /**
  * Telegram: which groups, how the devotional is formatted, and posting it.
- * A port of telegram.py.
+ * A port of local/telegram.py.
  */
 
 export class TelegramError extends Error {}

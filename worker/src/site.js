@@ -1,7 +1,7 @@
 /**
  * Read the Daily Grace devotional from josephprince.org.
  *
- * A port of fetch_web.py. The listing is server-rendered, newest first, one
+ * A port of local/fetch_web.py. The listing is server-rendered, newest first, one
  * card per day:
  *
  *     <a href="/blog/daily-grace-inspirations/<slug>" class="card-block-tag">

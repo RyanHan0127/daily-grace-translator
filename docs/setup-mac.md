@@ -19,15 +19,15 @@ clear that folder later, the app goes with it.
 
 Press `Cmd + Space`, type `Terminal`, press Return.
 
-Type this (including the space at the end), then **drag the `daily-grace` folder
-from Finder onto the Terminal window** — it fills in the path for you — then press
+Type this (including the space at the end), then **drag the `local` folder (inside the
+`daily-grace` folder) from Finder onto the Terminal window** — it fills in the path for you — then press
 Return:
 
 ```
 cd 
 ```
 
-Your prompt should now show `daily-grace`.
+Your prompt should now show `local`.
 
 ## 3. Check you have Python
 
@@ -139,7 +139,7 @@ When you're done for the day, close the Terminal window.
 
 Only two things, and setup never happens again:
 
-1. Open Terminal, `cd ` (with a space), drag the `daily-grace` folder on, Return.
+1. Open Terminal, `cd ` (with a space), drag the `local` folder (inside `daily-grace`) on, Return.
 2. `python3 app.py`
 
 Tip: press the **up arrow** in Terminal to bring back a command you ran before,
@@ -167,7 +167,7 @@ it. If you moved it to the Bin, that is fine, the app still works.
 `python3 --version` and follow what it says.
 
 **"can't open file 'app.py'"** → Terminal isn't in the right folder. Type `cd `
-(with a space), drag the `daily-grace` folder onto the Terminal window, press
+(with a space), drag the `local` folder (inside `daily-grace`) onto the Terminal window, press
 Return, and try again.
 
 Browser didn't open → go to <http://localhost:8765> manually while the Terminal

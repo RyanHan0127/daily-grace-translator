@@ -3,7 +3,7 @@
 As a script it prints a JSON summary of the newest one and writes its text to
 `.cache/source-<date>.txt`:
 
-    python fetch_daily_grace.py
+    python fetch_email.py
 
 As a library, `fetch_messages(count)` returns the newest `count` days, newest
 first, for callers that want the archive (see app.py).

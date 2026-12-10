@@ -1,8 +1,8 @@
 /**
  * Text helpers shared by the site reader, the translator and Telegram.
  *
- * These are ports of the Python originals (daily_grace.py, fetch_daily_grace.py,
- * translate.py), kept deliberately literal: the Python versions were tuned
+ * These are ports of the Python originals (local/daily_grace.py,
+ * local/fetch_email.py, local/translate.py), kept deliberately literal: the Python versions were tuned
  * against months of real devotionals, and test/equivalence.test.mjs checks
  * this port produces byte-identical output on real posts.
  */
@@ -118,7 +118,7 @@ export function classesOf(attrs) {
 }
 
 // ---------------------------------------------------------------------------
-// Whitespace and emphasis (fetch_daily_grace.tidy / tidy_emphasis)
+// Whitespace and emphasis (fetch_email.tidy / tidy_emphasis)
 // ---------------------------------------------------------------------------
 
 const ALNUM = /[\p{L}\p{N}]/u;
