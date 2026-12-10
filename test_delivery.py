@@ -61,24 +61,47 @@ def parse(value):
         os.environ["TELEGRAM_CHAT_ID"] = MAIN_CHAT
 
 
-check("today's single id still works, as the main group",
+def error(value):
+    got = parse(value)
+    return got if isinstance(got, str) else "no error"
+
+
+JSON = f"""{{
+  "Russian": ["{MAIN_CHAT}"],
+  "English": ["{EXTRA_CHAT}"]
+}}"""
+
+check("today's single plain id still works, as the main group",
       parse(MAIN_CHAT), ([("", MAIN_CHAT)], MAIN_CHAT, []))
 check("unset means no groups", parse(""), ([], "", []))
-check("a second group with a language",
-      parse(f"{MAIN_CHAT}, English:{EXTRA_CHAT}"),
-      ([("", MAIN_CHAT), ("English", EXTRA_CHAT)], MAIN_CHAT,
-       [("English", EXTRA_CHAT)]))
-check("several, any separator, spaces ignored",
-      parse(f"{MAIN_CHAT} , English : -100111\nKorean:-222; es:@somechannel")[2],
-      [("English", "-100111"), ("Korean", "-222"), ("es", "@somechannel")])
-check("the main group may have a language too",
-      parse(f"ru:{MAIN_CHAT}, -100111")[0], [("ru", MAIN_CHAT), ("", "-100111")])
-bad = parse(f"{MAIN_CHAT}, Korean -55512345")
-check("a bad entry is named by position", bad.startswith("error:") and
-      "entry 2 of 2" in bad, True)
-check("... and its contents are not echoed", "-55512345" in bad, False)
-check("a language with no id is refused", parse(f"{MAIN_CHAT}, English:")
-      .startswith("error:"), True)
+check("JSON grouped by language; the first chat is the main group",
+      parse(JSON), ([("Russian", MAIN_CHAT), ("English", EXTRA_CHAT)],
+                    MAIN_CHAT, [("English", EXTRA_CHAT)]))
+check("several chats per language, numbers or strings, one-line JSON",
+      parse(f'{{"Russian": [{MAIN_CHAT}, "-222"], "English": "-333", '
+            f'"Korean": ["@somechannel"]}}')[0],
+      [("Russian", MAIN_CHAT), ("Russian", "-222"), ("English", "-333"),
+       ("Korean", "@somechannel")])
+check("a plain JSON list is the default language, English",
+      parse(f'["{EXTRA_CHAT}", "-222"]')[0],
+      [("English", EXTRA_CHAT), ("English", "-222")])
+
+bad = error('{"Russian": ["-418"], "English": ["-100123" "-100456"]}')
+check("broken JSON says where, not what",
+      bad.startswith("error:") and "line 1" in bad and "-100" not in bad, True)
+bad = error(f'{{"Russian": ["{MAIN_CHAT}"], "Korean": ["{MAIN_CHAT}x"]}}')
+check("a bad id is named by language and position",
+      "1st entry under \"Korean\"" in bad, True)
+check("... and is not echoed", MAIN_CHAT in bad, False)
+check("the same chat in two languages is refused",
+      "more than once" in error(f'{{"Russian": ["{MAIN_CHAT}"], '
+                                f'"English": ["{MAIN_CHAT}"]}}'), True)
+check("an empty language is refused",
+      "no chat ids" in error('{"Russian": ["-418"], "English": []}'), True)
+check("JSON that is neither object nor list is refused",
+      error('"-418"').startswith("error:"), True)
+check("a non-JSON value that is not an id points to the JSON form",
+      "use JSON" in error(f"{MAIN_CHAT}, English:{EXTRA_CHAT}"), True)
 
 print("record headers")
 check("extra records use their own header",
@@ -136,7 +159,7 @@ store.write = lambda *a, **k: None
 autotranslate.log = logged.append
 
 
-def job(chats=f"{MAIN_CHAT}, English:{EXTRA_CHAT}", done_main=False,
+def job(chats=JSON, done_main=False,
         done_extra=(), fail_chat=None, force=False):
     posts.clear(); records.clear(); translations.clear(); logged.clear()
     state.update(done_main=done_main, fail_chat=fail_chat)
@@ -199,26 +222,27 @@ rc = job(chats=MAIN_CHAT)
 check("with one group the job is what it was",
       ([p[0] for p in posts], records, rc), ([MAIN_CHAT], ["main"], 0))
 
-rc = job(chats=f"{MAIN_CHAT}, English:{EXTRA_CHAT}, Korean:-1008888888888")
+rc = job(chats=f'{{"Russian": ["{MAIN_CHAT}"], "English": ["{EXTRA_CHAT}"], '
+               '"Korean": ["-1008888888888"]}')
 check("a third group in another language is translated for it",
       sorted(translations), ["ko", "ru"])
 check("... and posted", len(posts), 3)
 
 rc = job(chats=f"{MAIN_CHAT}, -1007777777777")
-check("a second group with no language gets TARGET_LANGUAGE",
+check("old comma form: every group gets TARGET_LANGUAGE",
       [p[2].startswith("RU ") for p in posts], [True, True])
 
-rc = job(chats=f"English:{MAIN_CHAT}")
-check("a language on the main group overrides TARGET_LANGUAGE",
+rc = job(chats=f'{{"English": ["{MAIN_CHAT}"]}}')
+check("the main group's language overrides TARGET_LANGUAGE",
       (posts[0][2], translations), ("The second paragraph.", []))
 
 posts.clear(); records.clear()
-os.environ["TELEGRAM_CHAT_ID"] = f"{MAIN_CHAT}, Korean -555"
+os.environ["TELEGRAM_CHAT_ID"] = f'{{"Russian": ["{MAIN_CHAT}"], "Korean": ["-5x"]}}'
 try:
     autotranslate.run("Russian", dry_run=False, force=False, show=False)
     outcome = "ran"
 except telegram.TelegramError as exc:
-    outcome = "entry 2 of 2" in str(exc) and "-555" not in str(exc)
+    outcome = '"Korean"' in str(exc) and "-5x" not in str(exc)
 finally:
     os.environ["TELEGRAM_CHAT_ID"] = MAIN_CHAT
 check("a malformed list fails with a clear error, before anything is posted",

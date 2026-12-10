@@ -73,36 +73,94 @@ def _call(method: str, token: str, payload: dict | None = None) -> dict:
     return body["result"]
 
 
+# A list of chat ids with no language is posted in this: the devotional's
+# own language, untranslated.
+DEFAULT_LANGUAGE = "English"
+
+CHAT_ID = re.compile(r"-?\d+|@\w{4,}")
+
+
+def _ordinal(n: int) -> str:
+    return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
+
+
 def chats() -> list[tuple[str, str]]:
     """Every group to post to, from TELEGRAM_CHAT_ID: [(language, chat_id)].
 
-    TELEGRAM_CHAT_ID holds one chat id, or several separated by commas or new
-    lines. Each may be prefixed with a language:
+    TELEGRAM_CHAT_ID is JSON, grouping chat ids by language:
 
-        -1001111111111, English:-1001234567890
+        {
+          "Russian": ["-1001111111111"],
+          "English": ["-1001234567890"]
+        }
 
-    posts TARGET_LANGUAGE to the first group and the original English to the
-    second. A plain id gets TARGET_LANGUAGE (language comes back as ""). Any
-    language TARGET_LANGUAGE accepts works; English costs no model call.
+    Any language TARGET_LANGUAGE accepts works as a key; English is the
+    original and costs no model call. A plain JSON list, ["-100..."], is all
+    DEFAULT_LANGUAGE. A single id may stand without its list brackets, and a
+    number works as well as a string.
 
-    The first entry is the main group: it is delivered alongside the email
-    and keeps the original delivery record, so it should stay first.
+    The first chat listed is the main group: it is delivered alongside the
+    email and keeps the original delivery record, so it should stay first.
 
-    The value is a secret, so an entry that does not parse is reported by its
-    position only, never echoed into a public log.
+    Not JSON at all -- one chat id, or several separated by commas -- is the
+    older form, kept so an existing secret goes on working; those groups get
+    TARGET_LANGUAGE (language comes back as "").
+
+    The value is a secret, so a mistake in it is reported by position and
+    language only, never echoed into a public log.
     """
     raw = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    entries = [e.strip() for e in re.split(r"[,;\n]", raw) if e.strip()]
-    found = []
-    for position, entry in enumerate(entries, start=1):
-        language, sep, chat = entry.rpartition(":")
-        language, chat = language.strip(), chat.strip()
-        if (sep and not language) or not re.fullmatch(r"-?\d+|@\w{4,}", chat):
+    if not raw:
+        return []
+
+    if raw[0] not in "[{":
+        entries = [e.strip() for e in re.split(r"[,;\n]", raw) if e.strip()]
+        for position, entry in enumerate(entries, start=1):
+            if not CHAT_ID.fullmatch(entry):
+                raise TelegramError(
+                    f"TELEGRAM_CHAT_ID entry {position} of {len(entries)} is "
+                    "not a chat id. To give groups their own languages, use "
+                    'JSON: {"Russian": ["-100..."], "English": ["-100..."]}.')
+        return [("", entry) for entry in entries]
+
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        # The decoder's message names the problem and where, never the text.
+        where = (f" (line {exc.lineno}, column {exc.colno}: {exc.msg})"
+                 if hasattr(exc, "lineno") else "")
+        raise TelegramError(f"TELEGRAM_CHAT_ID is not valid JSON{where}.")
+
+    if isinstance(data, list):
+        groups = [(DEFAULT_LANGUAGE, data)]
+    elif isinstance(data, dict):
+        groups = list(data.items())
+    else:
+        raise TelegramError("TELEGRAM_CHAT_ID must be a JSON object of "
+                            "languages, or a list of chat ids.")
+
+    found: list[tuple[str, str]] = []
+    for language, ids in groups:
+        language = str(language).strip()
+        if not language:
+            raise TelegramError("TELEGRAM_CHAT_ID has an empty language name.")
+        if not isinstance(ids, list):
+            ids = [ids]
+        if not ids:
             raise TelegramError(
-                f"TELEGRAM_CHAT_ID entry {position} of {len(entries)} is not a "
-                "chat id or language:chat_id (e.g. -1001111111111 or "
-                "English:-1001234567890).")
-        found.append((language, chat))
+                f'TELEGRAM_CHAT_ID lists no chat ids under "{language}".')
+        for position, chat in enumerate(ids, start=1):
+            chat = str(chat).strip() if isinstance(chat, (str, int)) else ""
+            if isinstance(ids[position - 1], bool) or not CHAT_ID.fullmatch(chat):
+                raise TelegramError(
+                    f'TELEGRAM_CHAT_ID: the {_ordinal(position)} entry under '
+                    f'"{language}" is not a chat id.')
+            if any(chat == seen for _, seen in found):
+                raise TelegramError(
+                    f'TELEGRAM_CHAT_ID: the {_ordinal(position)} chat under '
+                    f'"{language}" is listed more than once, so it would get '
+                    "the devotional twice.")
+            found.append((language, chat))
     return found
 
 

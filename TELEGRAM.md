@@ -94,20 +94,32 @@ as `***`. (A `TELEGRAM_CHAT_ID` variable still works, as a fallback.)
 ## More than one group
 
 One bot can post to as many groups as you like, each in its own language.
-List them all in `TELEGRAM_CHAT_ID`, separated by commas:
+`TELEGRAM_CHAT_ID` takes JSON, with the chat ids grouped by language:
 
+```json
+{
+  "Russian": ["-1001111111111"],
+  "English": ["-1001234567890"]
+}
 ```
--1001111111111, English:-1001234567890
-```
 
-A plain id gets `TARGET_LANGUAGE`; a `language:` prefix gives that group its
-own. Any language `TARGET_LANGUAGE` accepts works. **English** is the cleaned
-original: no translation, no model call, no cost.
+Any language `TARGET_LANGUAGE` accepts works as a key, and a language can
+list several groups. **English** is the cleaned original: no translation, no
+model call, no cost. A plain list, `["-100…", "-200…"]`, is all English. Ids
+work as strings or numbers, and a GitHub secret can hold the JSON on several
+lines; in `.env` it has to be on one.
 
-**Keep the main group first.** The first group is delivered alongside the
-email and keeps the original delivery record; moving another group into first
-place would make the job think that group already had the morning's post, or
-post twice to the old first group, for one day.
+**Keep the main group first.** The first chat listed is delivered alongside
+the email and keeps the original delivery record; moving another group into
+first place would make the job think that group already had the morning's
+post, or post twice to the old first group, for one day.
+
+A mistake in the JSON stops the run before anything is posted, and the error
+says where -- by line and column, or by language and position -- without
+printing any chat id into the public log.
+
+A single plain chat id, with no JSON, still works: that group gets
+`TARGET_LANGUAGE`.
 
 For each new group: add the bot to it, then find its chat id. The simplest way
 without a terminal is Telegram Web — open the group at <https://web.telegram.org/a/>

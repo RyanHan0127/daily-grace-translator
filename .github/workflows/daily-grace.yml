@@ -109,11 +109,11 @@ jobs:
           # Posting to Telegram is optional: with either of these
           # unset the devotional is still emailed.
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          # One group, or several: "-1001111111111, English:-100123..." posts
-          # TARGET_LANGUAGE to the first and English to the second (see
-          # TELEGRAM.md). A secret so it is masked in run logs, which are
-          # public on this repository. A variable of the same name is still
-          # read if no secret exists.
+          # JSON grouping chat ids by language, e.g.
+          #   {"Russian": ["-100..."], "English": ["-100..."]}
+          # (see TELEGRAM.md). A secret so it is masked in run logs, which
+          # are public on this repository. A variable of the same name is
+          # still read if no secret exists.
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || vars.TELEGRAM_CHAT_ID }}
           # Where the devotional is read from. Unset is "auto": the website,
           # and the newsletter email if the website fails. "email" or
