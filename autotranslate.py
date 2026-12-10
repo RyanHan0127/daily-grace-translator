@@ -29,6 +29,7 @@ Credentials come from the environment (or a local .env):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 
@@ -44,6 +45,114 @@ from fetch_daily_grace import FetchError
 
 def log(message: str) -> None:
     print(message, flush=True)
+
+
+def extra_destinations() -> list[dict]:
+    """TELEGRAM_EXTRA_CHATS, each with the key its delivery record is filed under.
+
+    The key is a hash, not the chat id: it lands in the mailbox and, with the
+    language, in the public run log, and neither needs the id itself.
+    """
+    destinations = []
+    for position, (language, chat) in enumerate(telegram.extra_chats(), start=1):
+        code = translator.normalize_lang(language)
+        digest = hashlib.sha256(f"{code}|{chat}".encode()).hexdigest()[:10]
+        destinations.append({
+            "code": code,
+            "chat": chat,
+            "key": f"chat{digest}",
+            "label": f"extra chat {position} ({code})",
+        })
+    return destinations
+
+
+def render(cleaned: str, code: str, message: dict) -> tuple[str, str, str]:
+    """(text, title, backend) for one language, reusing a cached translation.
+
+    English is the cleaned original itself: translate() hands it back without
+    a network call, so an English group costs no model tokens.
+    """
+    date_label = message["date_label"]
+    digest = store.fingerprint(cleaned)
+    text = store.read(date_label, code, digest)
+    if text:
+        backend = "cached"
+    else:
+        text, backend = translator.translate(cleaned, code)
+        text = daily_grace.balance_translation(text)
+        store.write(date_label, code, text, digest)
+
+    parts = daily_grace.split_blocks(cleaned)
+    out = daily_grace.split_blocks(text)
+    if len(out) != len(parts):
+        log(f"warning           : {len(parts)} paragraphs in, {len(out)} out "
+            f"for {code} -- the reading view will fall back to plain paragraphs")
+
+    title = ""
+    if daily_grace.heading_count(parts) == 4 and len(out) == len(parts):
+        title = out[3]
+    if not title:
+        subject = message.get("subject", "")
+        _, sep, tail = subject.partition(":")
+        title = (tail if sep else subject).strip()
+    return text, title, backend
+
+
+def deliver_main(cleaned: str, code: str, message: dict, dry_run: bool,
+                 show: bool, skip_telegram: bool) -> None:
+    """The main group (TELEGRAM_CHAT_ID) and email, then the main record."""
+    date_label = message["date_label"]
+    translated, title, backend = render(cleaned, code, message)
+    log(f"translated        : -> {code} via {backend}")
+
+    # Telegram first, then email.
+    #
+    # The sent email IS the delivery marker, so it has to be written last. If
+    # Telegram fails and we emailed anyway, the marker would exist and the
+    # group would silently never get that day. Failing before the email keeps
+    # one source of truth: no marker means nothing was delivered, so the next
+    # run retries both.
+    #
+    # The cost is that a Telegram outage also holds up the email. Use
+    # --skip-telegram to deliver by email alone if that ever happens.
+    if skip_telegram:
+        log("telegram          : skipped (--skip-telegram)")
+    elif telegram.configured():
+        count = telegram.post(translated, title, dry_run=dry_run)
+        verb = "would post" if dry_run else "posted"
+        log(f"telegram          : {verb} {count} message(s)")
+    else:
+        log("telegram          : not configured, skipping")
+
+    if mailer.email_disabled():
+        # Telegram is the delivery; the marker still has to be written or
+        # every run this morning would post the devotional again.
+        where = mailer.mark_delivered(date_label, title, dry_run=dry_run)
+        verb = "would record" if dry_run else "recorded"
+        log("email             : off (DELIVER_TO=none)")
+        log(f"marker            : {verb} in the {where!r} label")
+    else:
+        subject, to = mailer.send(translated, title, date_label, code,
+                                  dry_run=dry_run)
+        # Masked: logs are readable by anyone who can see the repository.
+        log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
+        log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
+
+    if show or dry_run:
+        log("")
+        log(translated)
+
+
+def deliver_extra(dest: dict, cleaned: str, message: dict,
+                  dry_run: bool) -> None:
+    """One extra group: post in its language, then file its own record."""
+    text, title, backend = render(cleaned, dest["code"], message)
+    count = telegram.post(text, title, dry_run=dry_run, chat=dest["chat"])
+    mailer.mark_delivered(message["date_label"], title, dry_run=dry_run,
+                          key=dest["key"])
+    verb = "would post" if dry_run else "posted"
+    log(f"{dest['label']:<18}: {verb} {count} message(s) via {backend}, "
+        f"{'would record' if dry_run else 'recorded'}")
 
 
 def run(language: str, dry_run: bool, force: bool, show: bool,
@@ -68,6 +177,9 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
             "put an address back in DELIVER_TO."
         )
 
+    # Read before fetching, so a malformed TELEGRAM_EXTRA_CHATS fails at once.
+    extras = [] if skip_telegram else extra_destinations()
+
     # 1. What is the newest devotional? The website first, the email if the
     #    website cannot be read (see source.py).
     messages = source.fetch_messages(1, log=log)
@@ -75,14 +187,21 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
     date_label = message["date_label"]
     log(f"newest devotional : {date_label}")
 
-    # 2. Already delivered? Check before spending anything on translation.
+    # 2. Already delivered -- and to which groups? One mailbox check covers
+    #    all of them, before anything is spent on translation.
     if force:
         log("forced            : skipping the delivery check")
+        main_due, extras_due = True, extras
     else:
-        if mailer.already_sent(date_label):
+        main_done, extras_done = mailer.delivery_status(
+            date_label, [d["key"] for d in extras])
+        main_due = not main_done
+        extras_due = [d for d in extras if not extras_done[d["key"]]]
+        if not main_due and not extras_due:
             log("already delivered: nothing to do")
             return 0
-        log("not yet delivered : continuing")
+        pending = (["main"] if main_due else []) + [d["label"] for d in extras_due]
+        log(f"not yet delivered : {', '.join(pending)}")
 
     # 3. Strip it back to the devotional itself. Website text arrives clean.
     cleaned = daily_grace.cleaned_text(message)
@@ -92,71 +211,29 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
         log("warning           : that is suspiciously short; the "
             f"{message.get('source', 'email')} layout may have changed")
 
-    # 4. Translate, reusing an earlier translation if one exists.
-    digest = store.fingerprint(cleaned)
-    translated = store.read(date_label, code, digest)
-    if translated:
-        backend = "cached"
-    else:
-        translated, backend = translator.translate(cleaned, code)
-        translated = daily_grace.balance_translation(translated)
-        store.write(date_label, code, translated, digest)
-    log(f"translated        : -> {code} via {backend}")
+    # 4. Translate and deliver, one destination at a time. Each records its
+    #    own delivery, so a failure in one group is retried by the next run
+    #    without posting twice to a group that already has it.
+    failed: list[str] = []
+    if main_due:
+        try:
+            deliver_main(cleaned, code, message, dry_run, show, skip_telegram)
+        except (translator.TranslationError, telegram.TelegramError,
+                FetchError) as exc:
+            log(f"ERROR (main)      : {exc}")
+            failed.append("main")
+    for dest in extras_due:
+        try:
+            deliver_extra(dest, cleaned, message, dry_run)
+        except (translator.TranslationError, telegram.TelegramError,
+                FetchError) as exc:
+            log(f"ERROR ({dest['label']}): {exc}")
+            failed.append(dest["label"])
 
-    out_blocks = len(daily_grace.split_blocks(translated))
-    if out_blocks != source_blocks:
-        log(f"warning           : {source_blocks} paragraphs in, {out_blocks} out "
-            "-- the reading view will fall back to plain paragraphs")
-
-    # 5. Deliver.
-    parts = daily_grace.split_blocks(cleaned)
-    headings = daily_grace.heading_count(parts)
-    translated_parts = daily_grace.split_blocks(translated)
-    title = ""
-    if headings == 4 and len(translated_parts) == len(parts):
-        title = translated_parts[3]
-    if not title:
-        subject = message.get("subject", "")
-        _, sep, tail = subject.partition(":")
-        title = (tail if sep else subject).strip()
-
-    # Telegram first, then email.
-    #
-    # The sent email IS the delivery marker, so it has to be written last. If
-    # Telegram fails and we emailed anyway, the marker would exist and the
-    # group would silently never get that day. Failing before the email keeps
-    # one source of truth: no marker means nothing was delivered, so the next
-    # run (five minutes later) retries both.
-    #
-    # The cost is that a Telegram outage also holds up the email. Use
-    # --skip-telegram to deliver by email alone if that ever happens.
-    if skip_telegram:
-        log("telegram          : skipped (--skip-telegram)")
-    elif telegram.configured():
-        count = telegram.post(translated, title, dry_run=dry_run)
-        verb = "would post" if dry_run else "posted"
-        log(f"telegram          : {verb} {count} message(s)")
-    else:
-        log("telegram          : not configured, skipping")
-
-    if mailer.email_disabled():
-        # Telegram is the delivery; the marker still has to be written or
-        # every run this morning would post the devotional again.
-        where = mailer.mark_delivered(date_label, title, dry_run=dry_run)
-        verb = "would record" if dry_run else "recorded"
-        log(f"email             : off (DELIVER_TO=none)")
-        log(f"marker            : {verb} in the {where!r} label")
-    else:
-        subject, to = mailer.send(translated, title, date_label, code,
-                                  dry_run=dry_run)
-        # Masked: logs are readable by anyone who can see the repository.
-        log(f"recipients        : {', '.join(mailer.mask(a) for a in to)}")
-        log(f"{'would send' if dry_run else 'sent'}        : {subject!r}")
-
-    if show or dry_run:
-        log("")
-        log(translated)
-
+    if failed:
+        log(f"not delivered     : {', '.join(failed)} -- the next run retries "
+            "only these")
+        return 1
     return 0
 
 

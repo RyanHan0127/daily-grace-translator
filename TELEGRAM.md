@@ -91,6 +91,30 @@ and every value the job reads from Variables is printed in plain text in the
 run log -- which anyone can read on a public repository. Secrets are masked
 as `***`. (A `TELEGRAM_CHAT_ID` variable still works, as a fallback.)
 
+## More than one group
+
+One bot can post to as many groups as you like, each in its own language. The
+main group stays as it is (`TELEGRAM_CHAT_ID`, in `TARGET_LANGUAGE`); every
+other group goes in one more secret:
+
+| Where | Name | Value |
+|---|---|---|
+| **Secrets** (same environment) | `TELEGRAM_EXTRA_CHATS` | `English:-1001234567890` |
+
+Several groups are separated by commas: `English:-100123…,Korean:-100456…`.
+Any language `TARGET_LANGUAGE` accepts works. **English** is the cleaned
+original: no translation, no model call, no cost.
+
+For each new group: add the bot to it, then find its chat id. The simplest way
+without a terminal is Telegram Web — open the group at <https://web.telegram.org/a/>
+and the id is the number at the end of the address, after the `#`, minus sign
+included. With the repository on a computer, `python telegram.py --discover`
+lists every chat the bot can see.
+
+Each group keeps its own delivery record, filed in the same Gmail label, so a
+group that fails one morning is retried by the next run without the other
+groups getting it twice. All groups are checked in a single Gmail sign-in.
+
 ## 5. Test
 
 ```bash

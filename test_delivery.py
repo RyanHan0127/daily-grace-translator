@@ -1,0 +1,206 @@
+"""Checks on delivering to more than one Telegram group. Run: python test_delivery.py
+
+No framework and no network. Gmail, Telegram, the website and the model are
+replaced with recorders, so what is checked is the job's own bookkeeping: who
+gets posted to, in which language, what gets recorded as delivered, and what
+reaches the (public) log.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+os.environ.update({
+    "GMAIL_ADDRESS": "me@example.com", "GMAIL_APP_PASSWORD": "x",
+    "DELIVER_TO": "none", "TELEGRAM_BOT_TOKEN": "123:abc",
+    "TELEGRAM_CHAT_ID": "-4000000001",
+})
+
+import autotranslate  # noqa: E402
+import mailer  # noqa: E402
+import source  # noqa: E402
+import store  # noqa: E402
+import telegram  # noqa: E402
+import translate as translator  # noqa: E402
+
+ok = fails = 0
+
+
+def check(name, got, want):
+    global ok, fails
+    if got == want:
+        ok += 1
+        print(f"  PASS  {name}")
+    else:
+        fails += 1
+        print(f"  FAIL  {name}")
+        print(f"        got  {got!r}")
+        print(f"        want {want!r}")
+
+
+ENGLISH = "\n\n".join([
+    "“A made-up verse for testing.”", "Psalm 1:3", "Dec 10, 2026",
+    "A Made-Up Title", "The first paragraph.", "The second paragraph.",
+    "This devotional is adapted from the book *A Made-Up Book*.",
+])
+EXTRA_CHAT = "-1009999999999"
+
+print("parsing TELEGRAM_EXTRA_CHATS")
+
+
+def parse(value, token="123:abc"):
+    os.environ["TELEGRAM_EXTRA_CHATS"] = value
+    os.environ["TELEGRAM_BOT_TOKEN"] = token
+    try:
+        return telegram.extra_chats()
+    except telegram.TelegramError as exc:
+        return f"error: {exc}"
+    finally:
+        os.environ["TELEGRAM_BOT_TOKEN"] = "123:abc"
+        os.environ.pop("TELEGRAM_EXTRA_CHATS", None)
+
+
+check("unset means no extra groups", parse(""), [])
+check("one group", parse(f"English:{EXTRA_CHAT}"), [("English", EXTRA_CHAT)])
+check("several, any separator, spaces ignored",
+      parse(" English : -100111 ,Korean:-222\nru:-333; es:@somechannel"),
+      [("English", "-100111"), ("Korean", "-222"), ("ru", "-333"),
+       ("es", "@somechannel")])
+bad = parse(f"English:{EXTRA_CHAT}, Korean -55512345")
+check("a bad entry is named by position", bad.startswith("error:") and
+      "entry 2 of 2" in bad, True)
+check("... and its contents are not echoed", "-55512345" in bad, False)
+check("extra groups without a bot token are refused",
+      parse(f"English:{EXTRA_CHAT}", token="").startswith("error:"), True)
+
+print("record headers")
+check("extra records use their own header",
+      mailer.EXTRA_HEADER.lower().startswith(mailer.MARKER_HEADER.lower()),
+      False)
+
+# ---------------------------------------------------------------------------
+# The job, with everything outside it recorded instead of called.
+# ---------------------------------------------------------------------------
+
+posts, records, translations, logged = [], [], [], []
+state = {"done_main": False, "done_extra": set(), "fail_chat": None}
+
+
+def fake_fetch(count, log=print, today=None):
+    return [{"date_label": "2026-12-10", "source": "website", "url": "u",
+             "subject": "Daily Grace Inspiration: A Made-Up Title",
+             "body": ENGLISH, "cleaned": ENGLISH}]
+
+
+def fake_status(date_label, keys=()):
+    return state["done_main"], {k: k in state["done_extra"] for k in keys}
+
+
+def fake_mark(date_label, title="", dry_run=False, key=""):
+    records.append(key or "main")
+    return "Daily Grace"
+
+
+def fake_post(text, title="", dry_run=False, chat=None):
+    target = chat or os.environ["TELEGRAM_CHAT_ID"]
+    if target == state["fail_chat"]:
+        raise telegram.TelegramError("Telegram said: Forbidden")
+    posts.append((target, title, text.split("\n\n")[-2]))
+    return 1
+
+
+real_translate = translator.translate
+
+
+def fake_translate(text, target, **kwargs):
+    if translator.normalize_lang(target) == "en":
+        return real_translate(text, target)     # the real no-network path
+    translations.append(target)
+    return "\n\n".join("RU " + b for b in text.split("\n\n")), "stub"
+
+
+source.fetch_messages = fake_fetch
+mailer.delivery_status = fake_status
+mailer.mark_delivered = fake_mark
+telegram.post = fake_post
+translator.translate = fake_translate
+store.read = lambda *a: None
+store.write = lambda *a, **k: None
+autotranslate.log = logged.append
+
+
+def job(extra=f"English:{EXTRA_CHAT}", done_main=False, done_extra=(),
+        fail_chat=None, force=False):
+    posts.clear(); records.clear(); translations.clear(); logged.clear()
+    state.update(done_main=done_main, fail_chat=fail_chat)
+    os.environ["TELEGRAM_EXTRA_CHATS"] = extra
+    try:
+        dests = autotranslate.extra_destinations()
+        state["done_extra"] = {d["key"] for d in dests} if done_extra else set()
+        return autotranslate.run("Russian", dry_run=False, force=force,
+                                 show=False)
+    finally:
+        os.environ.pop("TELEGRAM_EXTRA_CHATS", None)
+
+
+print("delivery")
+rc = job()
+check("a fresh morning posts to both groups", sorted(p[0] for p in posts),
+      sorted(["-4000000001", EXTRA_CHAT]))
+by_chat = {p[0]: p for p in posts}
+check("the main group gets Russian", by_chat["-4000000001"][2].startswith("RU "),
+      True)
+check("the extra group gets the English original, untranslated",
+      by_chat[EXTRA_CHAT][2], "The second paragraph.")
+check("English costs no model call", translations, ["ru"])
+check("the English title is bolded from the English text",
+      by_chat[EXTRA_CHAT][1], "A Made-Up Title")
+check("each group gets its own record", records[0], "main")
+check("... the extra's keyed by a hash, not the chat id",
+      records[1].startswith("chat") and EXTRA_CHAT not in records[1], True)
+check("exit code 0", rc, 0)
+check("no chat id in the log",
+      any(EXTRA_CHAT in line or "-4000000001" in line for line in logged), False)
+
+rc = job(done_main=True)
+check("main already done -> only the extra group is posted",
+      [p[0] for p in posts], [EXTRA_CHAT])
+check("... and nothing is translated", translations, [])
+check("... and only its record is written", [r == "main" for r in records],
+      [False])
+
+rc = job(done_main=True, done_extra=True)
+check("both done -> nothing posted, nothing recorded, exit 0",
+      (posts, records, rc), ([], [], 0))
+check("... and the log says so", "already delivered: nothing to do" in logged,
+      True)
+
+rc = job(fail_chat=EXTRA_CHAT)
+check("the extra group failing does not stop the main group",
+      [p[0] for p in posts], ["-4000000001"])
+check("... the main group is still recorded, the extra is not",
+      records, ["main"])
+check("... and the run fails so the retry picks it up", rc, 1)
+
+rc = job(fail_chat="-4000000001")
+check("the main group failing does not stop the extra group",
+      [p[0] for p in posts], [EXTRA_CHAT])
+check("... only the extra is recorded", [r == "main" for r in records], [False])
+check("... exit 1", rc, 1)
+
+rc = job(extra="")
+check("with no extra groups the job is what it was",
+      ([p[0] for p in posts], records, rc), (["-4000000001"], ["main"], 0))
+
+rc = job(extra=f"English:{EXTRA_CHAT}, Korean:-1008888888888")
+check("a third group in another language is translated for it",
+      sorted(translations), ["ko", "ru"])
+check("... and posted", len(posts), 3)
+
+rc = job(done_main=True, done_extra=True, force=True)
+check("--force redelivers everywhere", len(posts), 2)
+
+print()
+print(f"{ok} passed, {fails} failed")
+sys.exit(1 if fails else 0)

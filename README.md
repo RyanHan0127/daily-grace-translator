@@ -36,7 +36,9 @@ answers with HTTP 429, so the keyless path is no longer dependable.
   not posted for two days — or has not posted today's yet while the email
   already has it — the email is read instead (`source.py`).
 - **Delivers itself.** At 06:00 Eastern each morning the translated
-  devotional is posted to a Telegram group. Nothing to open.
+  devotional is posted to a Telegram group. Nothing to open. More groups can
+  be added, each in its own language — or in the original English, which
+  needs no translation at all ([TELEGRAM.md](TELEGRAM.md#more-than-one-group)).
 - **Pulls the last 7 days** in one press, newest in the centre and the week
   listed down the side; click any day to read it.
 - **Strips the newsletter furniture** from the email fallback — tracking
@@ -231,6 +233,7 @@ All entry points share one cache.
 | `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
 | `test_markers.py` | Checks the block-marker round trip. `python test_markers.py`. |
 | `test_web.py` | Checks the website reader and the fallback, offline. `python test_web.py`. |
+| `test_delivery.py` | Checks delivery to several groups: languages, records, retries. `python test_delivery.py`. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
 | `install.sh`, `install.ps1` | Installers. |
@@ -300,7 +303,7 @@ stray triple asterisks, and the book credit present on every one.
   OpenAI, or Google — unless you select English, which sends nothing anywhere.
 - Actions logs are public on this repository, so everything the job reads
   from GitHub that identifies anyone — the Gmail address and password, the
-  model key, the bot token and the Telegram chat id — is a secret, which the
+  model key, the bot token and the Telegram chat ids — is a secret, which the
   logs mask as `***`. Email recipients are masked too, and a scheduled run
   never prints the devotional.
 - Fetched devotionals and translations are gitignored, and the tests use

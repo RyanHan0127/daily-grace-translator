@@ -29,6 +29,13 @@ SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 MARKER_HEADER = "X-Daily-Grace"
 
+# Extra Telegram groups (TELEGRAM_EXTRA_CHATS) keep their own record, so a
+# failure in one group is retried without posting twice to the others. A
+# separate header name, not a longer value under MARKER_HEADER: IMAP HEADER
+# search matches substrings, so "2026-12-10" would find "2026-12-10 <chat>"
+# and take an extra group's record for the main group's.
+EXTRA_HEADER = "X-Grace-Extra"
+
 MONTHS_RU = {
     1: "января", 2: "февраля", 3: "марта", 4: "апреля", 5: "мая", 6: "июня",
     7: "июля", 8: "августа", 9: "сентября", 10: "октября", 11: "ноября",
@@ -47,24 +54,39 @@ def pretty_date(date_label: str, code: str) -> str:
     return date_label
 
 
-def already_sent(date_label: str) -> bool:
-    """Has a translation for this date already been delivered?"""
+def _has_marker(imap, header: str, value: str) -> bool:
+    try:
+        status, data = imap.search(None, "HEADER", f'"{header}"', f'"{value}"')
+    except imaplib.IMAP4.error as exc:
+        raise FetchError(f"Could not check for an earlier delivery: {exc}")
+    if status != "OK":
+        raise FetchError(f"Delivery check failed: {status}")
+    return bool(data and data[0].split())
+
+
+def delivery_status(date_label: str,
+                    extra_keys: list[str] = ()) -> tuple[bool, dict[str, bool]]:
+    """Which destinations already have this date: (main, {extra key: done}).
+
+    One login for all of them. Every Gmail sign-in from a datacentre IP is a
+    small risk to the App Password, so an extra group must not add one.
+    """
     imap, _ = fetcher.open_mailbox()
     try:
-        try:
-            status, data = imap.search(
-                None, "HEADER", f'"{MARKER_HEADER}"', f'"{date_label}"'
-            )
-        except imaplib.IMAP4.error as exc:
-            raise FetchError(f"Could not check for an earlier delivery: {exc}")
-        if status != "OK":
-            raise FetchError(f"Delivery check failed: {status}")
-        return bool(data and data[0].split())
+        main = _has_marker(imap, MARKER_HEADER, date_label)
+        extras = {key: _has_marker(imap, EXTRA_HEADER, f"{date_label} {key}")
+                  for key in extra_keys}
+        return main, extras
     finally:
         try:
             imap.logout()
         except Exception:
             pass
+
+
+def already_sent(date_label: str) -> bool:
+    """Has a translation for this date already been delivered?"""
+    return delivery_status(date_label)[0]
 
 
 MARKER_MAILBOX = "Daily Grace"
@@ -78,7 +100,7 @@ def email_disabled() -> bool:
 
 
 def mark_delivered(date_label: str, title: str = "",
-                   dry_run: bool = False) -> str:
+                   dry_run: bool = False, key: str = "") -> str:
     """Record that this day was delivered, without sending anything.
 
     When Telegram replaces email there is no sent message to serve as the
@@ -96,10 +118,16 @@ def mark_delivered(date_label: str, title: str = "",
     record = EmailMessage()
     record["From"] = address
     record["To"] = address
-    record["Subject"] = f"[delivered] {date_label}" + (f" - {title}" if title else "")
+    record["Subject"] = (f"[delivered] {date_label}"
+                         + (f" ({key})" if key else "")
+                         + (f" - {title}" if title else ""))
     record["Date"] = formatdate(localtime=True)
     record["Message-ID"] = make_msgid(domain="daily-grace.local")
-    record[MARKER_HEADER] = date_label
+    # `key` names an extra Telegram group; without one this is the main record.
+    if key:
+        record[EXTRA_HEADER] = f"{date_label} {key}"
+    else:
+        record[MARKER_HEADER] = date_label
     record.set_content(
         "Delivery record for Daily Grace. Nothing was emailed; this note\n"
         "exists so the job knows this day is done and does not post it twice.\n"

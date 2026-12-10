@@ -113,6 +113,9 @@ jobs:
           # public on this repository. A variable of the same name is still
           # read if no secret exists, so nothing breaks while moving it over.
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || vars.TELEGRAM_CHAT_ID }}
+          # More groups, each in its own language: "English:-100123,..."
+          # (see TELEGRAM.md). A secret for the same reason as the chat id.
+          TELEGRAM_EXTRA_CHATS: ${{ secrets.TELEGRAM_EXTRA_CHATS }}
           # Where the devotional is read from. Unset is "auto": the website,
           # and the newsletter email if the website fails. "email" or
           # "website" forces one source with no fallback -- set it as a
