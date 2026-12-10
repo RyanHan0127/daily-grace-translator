@@ -1,64 +1,54 @@
 /**
- * A clock for the Daily Grace workflow.
+ * Daily Grace, end to end on Cloudflare.
  *
- * GitHub Actions runs this job perfectly and schedules it terribly. Measured
- * over a week on this repository, every API-triggered dispatch started with
- * zero seconds of lag, four times out of four -- while the `schedule:` event
- * never once fired before 13:40 UTC and drifted as late as 19:45. The runs
- * were not queued and waiting, either: `createdAt` equalled `startedAt` on
- * every scheduled run, so GitHub was not running a backlog late, it was
- * discarding the morning slots and dispatching fresh hours afterwards.
+ * At 06:00 America/New_York (retries 06:30 and 07:30) this Worker reads the
+ * devotional from josephprince.org, translates it once per language with
+ * Claude, and posts it to every Telegram group in TELEGRAM_CHAT_ID that has
+ * not had it yet. See pipeline.js for the job and its delivery records.
  *
- * So the compute is fine and only the clock is broken. This replaces the
- * clock. One HTTPS POST starts the run immediately, and the devotional posts
- * a minute later.
+ * Cloudflare's cron is UTC-only and 06:00 Eastern is 11:00 UTC in winter but
+ * 10:00 in summer, so the crons in wrangler.toml fire at both and this
+ * decides which count: only firings that land on LOCAL_SLOTS in TIME_ZONE.
+ * Nobody edits anything when the clocks change.
  *
- * It posts at 06:00 Eastern, all year. Cloudflare's cron is UTC-only, and
- * 06:00 Eastern is 11:00 UTC in winter but 10:00 UTC in summer, so the cron
- * fires at both and this decides which one counts: it dispatches only when
- * the slot is one of LOCAL_SLOTS in TIME_ZONE. The other firing logs a skip.
- * Nobody has to edit anything when the clocks change.
+ * MODE:
+ *   live    the Worker delivers (the normal state)
+ *   shadow  the migration rehearsal: GitHub Actions still delivers -- this
+ *           dispatches it exactly as before -- and the Worker runs the whole
+ *           job alongside it without posting or recording anything, logging
+ *           what it would have sent, prefixed [rehearsal].
  *
- * What this deliberately does not hold. The mailbox password, the model key
- * and the bot token stay in GitHub's secrets and never come here. The only
- * credential in this Worker is a fine-grained token scoped to Actions: write
- * on one repository, which cannot read those secrets, cannot read the
- * mailbox, and cannot edit the workflow. The worst a leak buys an attacker is
- * the power to make the bot post a devotional.
+ * The status page at / reports configuration only and triggers nothing. /run
+ * is a small form for running the job by hand; it needs RUN_KEY, and a GET
+ * never runs anything, so a link preview cannot set it off.
  */
 
+import { runDaily, destinations, dateIn } from "./pipeline.js";
+
 const GITHUB_API = "https://api.github.com";
-const ATTEMPTS = 3;
 
 /** "HH:MM" of a moment, on the wall clock of `timeZone`. */
-function localTime(ms, timeZone) {
+export function localTime(ms, timeZone) {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
+    timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(new Date(ms));
   const get = (type) => parts.find((p) => p.type === type).value;
   return `${get("hour")}:${get("minute")}`;
 }
 
 function slots(env) {
-  return (env.LOCAL_SLOTS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return (env.LOCAL_SLOTS || "").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-/** Ask GitHub to start the workflow. Returns a plain result, never throws. */
-async function dispatch(env) {
-  const url =
-    `${GITHUB_API}/repos/${env.GITHUB_REPO}` +
-    `/actions/workflows/${env.WORKFLOW_FILE}/dispatches`;
-  const body = JSON.stringify({ ref: env.GIT_REF });
+function mode(env) {
+  return (env.MODE || "live").trim().toLowerCase() === "shadow" ? "shadow" : "live";
+}
 
+/** Shadow mode only: start the GitHub workflow, as this Worker used to. */
+async function dispatchGitHub(env) {
+  const url = `${GITHUB_API}/repos/${env.GITHUB_REPO}/actions/workflows/${env.WORKFLOW_FILE}/dispatches`;
   let last = null;
-
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, {
         method: "POST",
@@ -66,95 +56,162 @@ async function dispatch(env) {
           Authorization: `Bearer ${env.GITHUB_TOKEN}`,
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
-          // GitHub rejects API calls with no User-Agent. A generic client
-          // name is all it wants; nothing identifying belongs here.
           "User-Agent": "daily-grace-cron",
           "Content-Type": "application/json",
         },
-        body,
+        body: JSON.stringify({ ref: env.GIT_REF || "main" }),
       });
-
-      if (res.status === 204) {
-        console.log(
-          `dispatched ${env.WORKFLOW_FILE} on ${env.GIT_REF} ` +
-            `(attempt ${attempt})`
-        );
-        return { ok: true, attempt };
-      }
-
-      const detail = (await res.text()).slice(0, 300);
-      last = `HTTP ${res.status} ${detail}`;
-
-      // These are configuration faults, not weather: a dead or wrongly
-      // scoped token, a renamed workflow, a branch that is gone. Retrying
-      // the same call cannot fix any of them, so stop and leave one clear
-      // line in the log instead of three identical ones.
+      if (res.status === 204) { console.log(`dispatched GitHub workflow (attempt ${attempt})`); return; }
+      last = `HTTP ${res.status} ${(await res.text()).slice(0, 300)}`;
       if ([401, 403, 404, 422].includes(res.status)) break;
     } catch (err) {
       last = String(err);
     }
+    if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 2000));
+  }
+  throw new Error(`could not dispatch the GitHub workflow: ${last}`);
+}
 
-    if (attempt < ATTEMPTS) {
-      await new Promise((r) => setTimeout(r, attempt * 2000));
-    }
+// ---------------------------------------------------------------------------
+// The /run form
+// ---------------------------------------------------------------------------
+
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;");
+
+async function sameSecret(a, b) {
+  const enc = new TextEncoder();
+  const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest("SHA-256", enc.encode(s))));
+  const ua = new Uint8Array(x), ub = new Uint8Array(y);
+  let diff = 0;
+  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
+  return diff === 0;
+}
+
+function page(body, status = 200) {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Daily Grace</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:16px;
+background:#fafafa;color:#222}@media(prefers-color-scheme:dark){body{background:#161616;color:#eee}
+input,button{background:#222;color:#eee;border-color:#555}}input,button{font:inherit;padding:10px;
+border:1px solid #bbb;border-radius:8px;width:100%;box-sizing:border-box;margin:6px 0}
+pre{white-space:pre-wrap;background:rgba(127,127,127,.12);padding:12px;border-radius:8px}
+.msg{border-left:3px solid #888;padding-left:12px;margin:12px 0;white-space:pre-wrap}</style>
+</head><body>${body}</body></html>`, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+const FORM = `<h1>Daily Grace</h1>
+<form method="post" action="/run">
+<input type="password" name="key" placeholder="Run key" autocomplete="current-password" required>
+<button name="action" value="test">Test: show what each group would get (posts nothing)</button>
+<button name="action" value="deliver">Deliver now (only groups that have not had today's)</button>
+<button name="action" value="force">Re-send today's to every group</button>
+</form>`;
+
+async function runPage(request, env) {
+  if (!env.RUN_KEY) return page("<p>Manual runs are off: set a RUN_KEY secret on the Worker to turn them on.</p>", 404);
+  if (request.method === "GET") return page(FORM);
+  if (request.method !== "POST") return page("<p>Method not allowed.</p>", 405);
+
+  const form = await request.formData();
+  if (!(await sameSecret(String(form.get("key") || ""), env.RUN_KEY))) {
+    return page(`<p>Wrong key.</p>${FORM}`, 403);
+  }
+  const action = String(form.get("action") || "test");
+  const dryRun = action === "test";
+  if (!dryRun && mode(env) === "shadow") {
+    return page("<p>The Worker is in shadow mode: GitHub still delivers, so only Test is allowed.</p>" + FORM, 409);
   }
 
-  console.error(`dispatch failed: ${last}`);
-  return { ok: false, error: last };
+  const lines = [];
+  let result = null, error = null;
+  try {
+    result = await runDaily(env, { dryRun, force: action !== "deliver", log: (l) => lines.push(l) });
+  } catch (err) {
+    error = err;
+  }
+  for (const l of lines) console.log(`[manual ${action}] ${l}`);
+  if (error) console.error(`[manual ${action}] ERROR: ${error.message}`);
+
+  const previews = (result?.previews || []).map((p) => `<h2>${esc(p.label)}</h2>` +
+    p.messages.map((m) => `<div class="msg">${m}</div>`).join("")).join("");
+  return page(`<h1>Daily Grace: ${esc(action)}</h1>
+<pre>${esc(lines.join("\n"))}${error ? `\nERROR: ${esc(error.message)}` : ""}</pre>${previews}
+<p><a href="/run">Back</a></p>`, error ? 500 : 200);
+}
+
+// ---------------------------------------------------------------------------
+// Status
+// ---------------------------------------------------------------------------
+
+async function status(env) {
+  let groups;
+  try {
+    const dests = await destinations(env);
+    groups = `${dests.length} (${dests.map((d) => d.code).join(", ")})`;
+  } catch (err) {
+    groups = `PROBLEM: ${err.message}`;
+  }
+  let last = "none yet";
+  if (env.STATE) {
+    const raw = await env.STATE.get("last-run");
+    if (raw) {
+      const r = JSON.parse(raw);
+      last = `${r.date} at ${r.at} -- delivered: ${r.delivered.join(", ") || "none"}` +
+        (r.failed.length ? `; FAILED: ${r.failed.join(", ")}` : "");
+    }
+  }
+  const set = (v) => (v ? "configured" : "MISSING");
+  const now = Date.now();
+  const lines = [
+    "daily-grace: alive",
+    "",
+    `mode       : ${mode(env)}${mode(env) === "shadow" ? " (GitHub delivers; the Worker rehearses)" : ""}`,
+    `slots      : ${env.LOCAL_SLOTS} ${env.TIME_ZONE}`,
+    `now        : ${dateIn(now, env.TIME_ZONE)} ${localTime(now, env.TIME_ZONE)} ${env.TIME_ZONE}`,
+    `groups     : ${groups}`,
+    `bot token  : ${set(env.TELEGRAM_BOT_TOKEN)}`,
+    `claude key : ${set(env.ANTHROPIC_API_KEY)}`,
+    `storage    : ${env.STATE ? "bound" : "MISSING"}`,
+    `run key    : ${env.RUN_KEY ? "configured (/run)" : "not set (/run is off)"}`,
+    `last run   : ${last}`,
+    "",
+    "This page reports status only. It does not run anything.",
+  ];
+  return new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
 }
 
 export default {
-  /**
-   * Fired by the cron triggers in wrangler.toml. There are several, because
-   * the devotional does not always arrive at the same minute and a dispatch
-   * that lands before it has nothing to translate. Extra dispatches are
-   * close to free: autotranslate.py checks the mailbox for a delivery marker
-   * before it spends anything, so a second run on a morning that already
-   * delivered exits in about twenty seconds having sent nothing.
-   */
   async scheduled(event, env) {
-    // scheduledTime is the slot itself, not when the Worker woke up -- the
-    // cron can fire twenty seconds late, which must not move it off "06:00".
+    // scheduledTime is the slot itself, not when the Worker woke up: the
+    // cron can fire twenty seconds late, which must not move it off 06:00.
     const local = localTime(event.scheduledTime, env.TIME_ZONE);
     if (!slots(env).includes(local)) {
-      console.log(
-        `skip: ${local} ${env.TIME_ZONE} is not a delivery slot ` +
-          `(${env.LOCAL_SLOTS}); this is the other side of daylight saving`
-      );
+      console.log(`skip: ${local} ${env.TIME_ZONE} is not a delivery slot (${env.LOCAL_SLOTS}); ` +
+        "this is the other side of daylight saving");
       return;
     }
 
-    const result = await dispatch(env);
-    if (!result.ok) {
-      // Surfacing the failure makes it visible to `wrangler tail` and to
-      // Workers' own invocation metrics, which is the only way anyone finds
-      // out about a broken morning while nobody is home.
-      throw new Error(`could not dispatch: ${result.error}`);
+    if (mode(env) === "shadow") {
+      let dispatchError = null;
+      try { await dispatchGitHub(env); } catch (err) { dispatchError = err; console.error(err.message); }
+      try {
+        await runDaily(env, { dryRun: true, log: (l) => console.log(`[rehearsal] ${l}`) });
+      } catch (err) {
+        console.error(`[rehearsal] ERROR: ${err.message}`);
+      }
+      if (dispatchError) throw dispatchError;
+      return;
     }
+
+    const result = await runDaily(env, { log: (l) => console.log(l) });
+    // A failure shows in Cloudflare's metrics and logs; the next slot retries.
+    if (result.failed.length) throw new Error(`not delivered: ${result.failed.join(", ")}`);
   },
 
-  /**
-   * A status page, so "is my clock alive?" does not require a Cloudflare
-   * login. It reports configuration and never triggers anything -- an open
-   * endpoint that could fire the workflow would hand the internet a button.
-   * To exercise the dispatch path, see the README: wrangler can invoke the
-   * scheduled handler directly.
-   */
   async fetch(request, env) {
-    const lines = [
-      "daily-grace cron trigger: alive",
-      "",
-      `repo     : ${env.GITHUB_REPO}`,
-      `workflow : ${env.WORKFLOW_FILE}`,
-      `ref      : ${env.GIT_REF}`,
-      `token    : ${env.GITHUB_TOKEN ? "configured" : "MISSING"}`,
-      `slots    : ${env.LOCAL_SLOTS} ${env.TIME_ZONE}`,
-      `now      : ${localTime(Date.now(), env.TIME_ZONE)} ${env.TIME_ZONE}`,
-      "",
-      "This endpoint reports status only. It does not dispatch.",
-    ];
-    return new Response(lines.join("\n") + "\n", {
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+    const url = new URL(request.url);
+    if (url.pathname === "/run") return runPage(request, env);
+    return status(env);
   },
 };

@@ -1,0 +1,12 @@
+{
+  "name": "daily-grace-cron",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/worker.test.mjs",
+    "equivalence": "node test/equivalence.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0"
+  }
+}
