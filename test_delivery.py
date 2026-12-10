@@ -44,35 +44,41 @@ ENGLISH = "\n\n".join([
     "A Made-Up Title", "The first paragraph.", "The second paragraph.",
     "This devotional is adapted from the book *A Made-Up Book*.",
 ])
+MAIN_CHAT = "-4000000001"
 EXTRA_CHAT = "-1009999999999"
 
-print("parsing TELEGRAM_EXTRA_CHATS")
+print("parsing TELEGRAM_CHAT_ID")
 
 
-def parse(value, token="123:abc"):
-    os.environ["TELEGRAM_EXTRA_CHATS"] = value
-    os.environ["TELEGRAM_BOT_TOKEN"] = token
+def parse(value):
+    os.environ["TELEGRAM_CHAT_ID"] = value
     try:
-        return telegram.extra_chats()
+        return (telegram.chats(), telegram.credentials()[1],
+                telegram.extra_chats())
     except telegram.TelegramError as exc:
         return f"error: {exc}"
     finally:
-        os.environ["TELEGRAM_BOT_TOKEN"] = "123:abc"
-        os.environ.pop("TELEGRAM_EXTRA_CHATS", None)
+        os.environ["TELEGRAM_CHAT_ID"] = MAIN_CHAT
 
 
-check("unset means no extra groups", parse(""), [])
-check("one group", parse(f"English:{EXTRA_CHAT}"), [("English", EXTRA_CHAT)])
+check("today's single id still works, as the main group",
+      parse(MAIN_CHAT), ([("", MAIN_CHAT)], MAIN_CHAT, []))
+check("unset means no groups", parse(""), ([], "", []))
+check("a second group with a language",
+      parse(f"{MAIN_CHAT}, English:{EXTRA_CHAT}"),
+      ([("", MAIN_CHAT), ("English", EXTRA_CHAT)], MAIN_CHAT,
+       [("English", EXTRA_CHAT)]))
 check("several, any separator, spaces ignored",
-      parse(" English : -100111 ,Korean:-222\nru:-333; es:@somechannel"),
-      [("English", "-100111"), ("Korean", "-222"), ("ru", "-333"),
-       ("es", "@somechannel")])
-bad = parse(f"English:{EXTRA_CHAT}, Korean -55512345")
+      parse(f"{MAIN_CHAT} , English : -100111\nKorean:-222; es:@somechannel")[2],
+      [("English", "-100111"), ("Korean", "-222"), ("es", "@somechannel")])
+check("the main group may have a language too",
+      parse(f"ru:{MAIN_CHAT}, -100111")[0], [("ru", MAIN_CHAT), ("", "-100111")])
+bad = parse(f"{MAIN_CHAT}, Korean -55512345")
 check("a bad entry is named by position", bad.startswith("error:") and
       "entry 2 of 2" in bad, True)
 check("... and its contents are not echoed", "-55512345" in bad, False)
-check("extra groups without a bot token are refused",
-      parse(f"English:{EXTRA_CHAT}", token="").startswith("error:"), True)
+check("a language with no id is refused", parse(f"{MAIN_CHAT}, English:")
+      .startswith("error:"), True)
 
 print("record headers")
 check("extra records use their own header",
@@ -103,7 +109,7 @@ def fake_mark(date_label, title="", dry_run=False, key=""):
 
 
 def fake_post(text, title="", dry_run=False, chat=None):
-    target = chat or os.environ["TELEGRAM_CHAT_ID"]
+    target = chat or telegram.credentials()[1]
     if target == state["fail_chat"]:
         raise telegram.TelegramError("Telegram said: Forbidden")
     posts.append((target, title, text.split("\n\n")[-2]))
@@ -130,26 +136,26 @@ store.write = lambda *a, **k: None
 autotranslate.log = logged.append
 
 
-def job(extra=f"English:{EXTRA_CHAT}", done_main=False, done_extra=(),
-        fail_chat=None, force=False):
+def job(chats=f"{MAIN_CHAT}, English:{EXTRA_CHAT}", done_main=False,
+        done_extra=(), fail_chat=None, force=False):
     posts.clear(); records.clear(); translations.clear(); logged.clear()
     state.update(done_main=done_main, fail_chat=fail_chat)
-    os.environ["TELEGRAM_EXTRA_CHATS"] = extra
+    os.environ["TELEGRAM_CHAT_ID"] = chats
     try:
-        dests = autotranslate.extra_destinations()
+        dests = autotranslate.extra_destinations("ru")
         state["done_extra"] = {d["key"] for d in dests} if done_extra else set()
         return autotranslate.run("Russian", dry_run=False, force=force,
                                  show=False)
     finally:
-        os.environ.pop("TELEGRAM_EXTRA_CHATS", None)
+        os.environ["TELEGRAM_CHAT_ID"] = MAIN_CHAT
 
 
 print("delivery")
 rc = job()
 check("a fresh morning posts to both groups", sorted(p[0] for p in posts),
-      sorted(["-4000000001", EXTRA_CHAT]))
+      sorted([MAIN_CHAT, EXTRA_CHAT]))
 by_chat = {p[0]: p for p in posts}
-check("the main group gets Russian", by_chat["-4000000001"][2].startswith("RU "),
+check("the main group gets Russian", by_chat[MAIN_CHAT][2].startswith("RU "),
       True)
 check("the extra group gets the English original, untranslated",
       by_chat[EXTRA_CHAT][2], "The second paragraph.")
@@ -161,7 +167,7 @@ check("... the extra's keyed by a hash, not the chat id",
       records[1].startswith("chat") and EXTRA_CHAT not in records[1], True)
 check("exit code 0", rc, 0)
 check("no chat id in the log",
-      any(EXTRA_CHAT in line or "-4000000001" in line for line in logged), False)
+      any(EXTRA_CHAT in line or MAIN_CHAT in line for line in logged), False)
 
 rc = job(done_main=True)
 check("main already done -> only the extra group is posted",
@@ -178,25 +184,45 @@ check("... and the log says so", "already delivered: nothing to do" in logged,
 
 rc = job(fail_chat=EXTRA_CHAT)
 check("the extra group failing does not stop the main group",
-      [p[0] for p in posts], ["-4000000001"])
+      [p[0] for p in posts], [MAIN_CHAT])
 check("... the main group is still recorded, the extra is not",
       records, ["main"])
 check("... and the run fails so the retry picks it up", rc, 1)
 
-rc = job(fail_chat="-4000000001")
+rc = job(fail_chat=MAIN_CHAT)
 check("the main group failing does not stop the extra group",
       [p[0] for p in posts], [EXTRA_CHAT])
 check("... only the extra is recorded", [r == "main" for r in records], [False])
 check("... exit 1", rc, 1)
 
-rc = job(extra="")
-check("with no extra groups the job is what it was",
-      ([p[0] for p in posts], records, rc), (["-4000000001"], ["main"], 0))
+rc = job(chats=MAIN_CHAT)
+check("with one group the job is what it was",
+      ([p[0] for p in posts], records, rc), ([MAIN_CHAT], ["main"], 0))
 
-rc = job(extra=f"English:{EXTRA_CHAT}, Korean:-1008888888888")
+rc = job(chats=f"{MAIN_CHAT}, English:{EXTRA_CHAT}, Korean:-1008888888888")
 check("a third group in another language is translated for it",
       sorted(translations), ["ko", "ru"])
 check("... and posted", len(posts), 3)
+
+rc = job(chats=f"{MAIN_CHAT}, -1007777777777")
+check("a second group with no language gets TARGET_LANGUAGE",
+      [p[2].startswith("RU ") for p in posts], [True, True])
+
+rc = job(chats=f"English:{MAIN_CHAT}")
+check("a language on the main group overrides TARGET_LANGUAGE",
+      (posts[0][2], translations), ("The second paragraph.", []))
+
+posts.clear(); records.clear()
+os.environ["TELEGRAM_CHAT_ID"] = f"{MAIN_CHAT}, Korean -555"
+try:
+    autotranslate.run("Russian", dry_run=False, force=False, show=False)
+    outcome = "ran"
+except telegram.TelegramError as exc:
+    outcome = "entry 2 of 2" in str(exc) and "-555" not in str(exc)
+finally:
+    os.environ["TELEGRAM_CHAT_ID"] = MAIN_CHAT
+check("a malformed list fails with a clear error, before anything is posted",
+      (outcome, posts, records), (True, [], []))
 
 rc = job(done_main=True, done_extra=True, force=True)
 check("--force redelivers everywhere", len(posts), 2)

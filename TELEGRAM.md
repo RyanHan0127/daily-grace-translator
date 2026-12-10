@@ -93,17 +93,21 @@ as `***`. (A `TELEGRAM_CHAT_ID` variable still works, as a fallback.)
 
 ## More than one group
 
-One bot can post to as many groups as you like, each in its own language. The
-main group stays as it is (`TELEGRAM_CHAT_ID`, in `TARGET_LANGUAGE`); every
-other group goes in one more secret:
+One bot can post to as many groups as you like, each in its own language.
+List them all in `TELEGRAM_CHAT_ID`, separated by commas:
 
-| Where | Name | Value |
-|---|---|---|
-| **Secrets** (same environment) | `TELEGRAM_EXTRA_CHATS` | `English:-1001234567890` |
+```
+-1001111111111, English:-1001234567890
+```
 
-Several groups are separated by commas: `English:-100123…,Korean:-100456…`.
-Any language `TARGET_LANGUAGE` accepts works. **English** is the cleaned
+A plain id gets `TARGET_LANGUAGE`; a `language:` prefix gives that group its
+own. Any language `TARGET_LANGUAGE` accepts works. **English** is the cleaned
 original: no translation, no model call, no cost.
+
+**Keep the main group first.** The first group is delivered alongside the
+email and keeps the original delivery record; moving another group into first
+place would make the job think that group already had the morning's post, or
+post twice to the old first group, for one day.
 
 For each new group: add the bot to it, then find its chat id. The simplest way
 without a terminal is Telegram Web — open the group at <https://web.telegram.org/a/>

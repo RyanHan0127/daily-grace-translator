@@ -47,21 +47,23 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def extra_destinations() -> list[dict]:
-    """TELEGRAM_EXTRA_CHATS, each with the key its delivery record is filed under.
+def extra_destinations(default_code: str) -> list[dict]:
+    """The groups after the first in TELEGRAM_CHAT_ID, each with the key its
+    delivery record is filed under. A group with no language prefix gets
+    `default_code` (TARGET_LANGUAGE).
 
     The key is a hash, not the chat id: it lands in the mailbox and, with the
     language, in the public run log, and neither needs the id itself.
     """
     destinations = []
     for position, (language, chat) in enumerate(telegram.extra_chats(), start=1):
-        code = translator.normalize_lang(language)
+        code = translator.normalize_lang(language) if language else default_code
         digest = hashlib.sha256(f"{code}|{chat}".encode()).hexdigest()[:10]
         destinations.append({
             "code": code,
             "chat": chat,
             "key": f"chat{digest}",
-            "label": f"extra chat {position} ({code})",
+            "label": f"group {position + 1} ({code})",
         })
     return destinations
 
@@ -100,7 +102,8 @@ def render(cleaned: str, code: str, message: dict) -> tuple[str, str, str]:
 
 def deliver_main(cleaned: str, code: str, message: dict, dry_run: bool,
                  show: bool, skip_telegram: bool) -> None:
-    """The main group (TELEGRAM_CHAT_ID) and email, then the main record."""
+    """The main group (first in TELEGRAM_CHAT_ID) and email, then the main
+    record."""
     date_label = message["date_label"]
     translated, title, backend = render(cleaned, code, message)
     log(f"translated        : -> {code} via {backend}")
@@ -177,8 +180,12 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
             "put an address back in DELIVER_TO."
         )
 
-    # Read before fetching, so a malformed TELEGRAM_EXTRA_CHATS fails at once.
-    extras = [] if skip_telegram else extra_destinations()
+    # Read before fetching, so a malformed TELEGRAM_CHAT_ID fails at once.
+    # A language prefix on the first group overrides TARGET_LANGUAGE for it.
+    default_code = code
+    if not skip_telegram and telegram.main_language():
+        code = translator.normalize_lang(telegram.main_language())
+    extras = [] if skip_telegram else extra_destinations(default_code)
 
     # 1. What is the newest devotional? The website first, the email if the
     #    website cannot be read (see source.py).

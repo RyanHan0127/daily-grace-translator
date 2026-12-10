@@ -73,10 +73,44 @@ def _call(method: str, token: str, payload: dict | None = None) -> dict:
     return body["result"]
 
 
+def chats() -> list[tuple[str, str]]:
+    """Every group to post to, from TELEGRAM_CHAT_ID: [(language, chat_id)].
+
+    TELEGRAM_CHAT_ID holds one chat id, or several separated by commas or new
+    lines. Each may be prefixed with a language:
+
+        -1001111111111, English:-1001234567890
+
+    posts TARGET_LANGUAGE to the first group and the original English to the
+    second. A plain id gets TARGET_LANGUAGE (language comes back as ""). Any
+    language TARGET_LANGUAGE accepts works; English costs no model call.
+
+    The first entry is the main group: it is delivered alongside the email
+    and keeps the original delivery record, so it should stay first.
+
+    The value is a secret, so an entry that does not parse is reported by its
+    position only, never echoed into a public log.
+    """
+    raw = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    entries = [e.strip() for e in re.split(r"[,;\n]", raw) if e.strip()]
+    found = []
+    for position, entry in enumerate(entries, start=1):
+        language, sep, chat = entry.rpartition(":")
+        language, chat = language.strip(), chat.strip()
+        if (sep and not language) or not re.fullmatch(r"-?\d+|@\w{4,}", chat):
+            raise TelegramError(
+                f"TELEGRAM_CHAT_ID entry {position} of {len(entries)} is not a "
+                "chat id or language:chat_id (e.g. -1001111111111 or "
+                "English:-1001234567890).")
+        found.append((language, chat))
+    return found
+
+
 def credentials() -> tuple[str, str]:
+    """The bot token and the main group's chat id."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    return token, chat
+    listed = chats()
+    return token, (listed[0][1] if listed else "")
 
 
 def configured() -> bool:
@@ -84,36 +118,15 @@ def configured() -> bool:
     return bool(token and chat)
 
 
+def main_language() -> str:
+    """The main group's language prefix, or "" to use TARGET_LANGUAGE."""
+    listed = chats()
+    return listed[0][0] if listed else ""
+
+
 def extra_chats() -> list[tuple[str, str]]:
-    """More groups, each in its own language: [(language, chat_id), ...].
-
-    TELEGRAM_EXTRA_CHATS holds "language:chat_id" pairs, separated by commas
-    or new lines -- "English:-1001234567890" posts the original English to a
-    second group. Any language TARGET_LANGUAGE accepts works. The main group
-    (TELEGRAM_CHAT_ID, in TARGET_LANGUAGE) is configured as before and is not
-    listed here.
-
-    The value is a secret, so an entry that does not parse is reported by its
-    position only, never echoed into a public log.
-    """
-    raw = os.environ.get("TELEGRAM_EXTRA_CHATS", "").strip()
-    if not raw:
-        return []
-    if not os.environ.get("TELEGRAM_BOT_TOKEN", "").strip():
-        raise TelegramError(
-            "TELEGRAM_EXTRA_CHATS is set but TELEGRAM_BOT_TOKEN is not.")
-
-    chats = []
-    entries = [e.strip() for e in re.split(r"[,;\n]", raw) if e.strip()]
-    for position, entry in enumerate(entries, start=1):
-        language, sep, chat = entry.rpartition(":")
-        language, chat = language.strip(), chat.strip()
-        if not sep or not language or not re.fullmatch(r"-?\d+|@\w{4,}", chat):
-            raise TelegramError(
-                f"TELEGRAM_EXTRA_CHATS entry {position} of {len(entries)} is "
-                "not in the form language:chat_id (e.g. English:-1001234567890).")
-        chats.append((language, chat))
-    return chats
+    """The groups after the first: [(language or "", chat_id), ...]."""
+    return chats()[1:]
 
 
 def split(text: str, limit: int = MAX_MESSAGE) -> list[str]:

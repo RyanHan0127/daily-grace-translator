@@ -29,7 +29,7 @@ SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 465
 MARKER_HEADER = "X-Daily-Grace"
 
-# Extra Telegram groups (TELEGRAM_EXTRA_CHATS) keep their own record, so a
+# Groups after the first in TELEGRAM_CHAT_ID keep their own record, so a
 # failure in one group is retried without posting twice to the others. A
 # separate header name, not a longer value under MARKER_HEADER: IMAP HEADER
 # search matches substrings, so "2026-12-10" would find "2026-12-10 <chat>"
