@@ -221,6 +221,10 @@ const deps = {
     translations.push(code);
     return { text: t.split("\n\n").map((b) => `RU ${b}`).join("\n\n"), backend: "claude" };
   },
+  reach: async (token, chat) => {
+    if (chat === failChat) throw new Error("Telegram said: Unauthorized");
+    return "group";
+  },
   post: async (token, chat, t, title) => {
     if (chat === failChat) throw new Error("Telegram said: Forbidden");
     posts.push({ chat, title, last: t.split("\n\n").at(-2) });
@@ -270,6 +274,11 @@ r = await job(e, { dryRun: true });
 check("a dry run posts and records nothing", [posts.length, e.STATE.store.has("last-run"),
   [...e.STATE.store.keys()].some((k) => k.startsWith("delivered:"))], [0, false, false]);
 check("... but previews every group", r.previews.map((p) => [p.label, p.messages.length]), [["group 1 (ru)", 1], ["group 2 (en)", 1]]);
+check("... and checks the bot can reach each group", logged.filter((l) => l.includes("bot can reach this group")).length, 2);
+failChat = EN;
+r = await job(env({ STATE: kv() }), { dryRun: true });
+failChat = null;
+check("a dry run reports a group the bot cannot reach", [r.failed, logged.some((l) => l.includes("Unauthorized"))], [["group 2 (en)"], true]);
 
 e = env({ STATE: kv() });
 await job(e);
@@ -343,7 +352,7 @@ await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T11:00:00Z") }, we
 release();
 check("shadow: dispatches GitHub, posts nothing, rehearses the whole job",
   [network.some((n) => n.url.startsWith("https://api.github.com")),
-   network.some((n) => n.url.startsWith("https://api.telegram.org")),
+   network.some((n) => n.url.includes("/sendMessage")),
    out.filter((l) => l.startsWith("[rehearsal] group")).length,
    [...we.STATE.store.keys()].some((k) => k.startsWith("delivered:"))],
   [true, false, 2, false]);
@@ -358,9 +367,10 @@ check("/run GET runs nothing", [(await worker.fetch(new Request("https://x/run")
 check("/run with a wrong key", (await worker.fetch(form({ key: "nope", action: "deliver" }), wenv({ RUN_KEY: "k" }))).status, 403);
 network.length = 0;
 const testPage = await (await worker.fetch(form({ key: "k", action: "test" }), wenv({ RUN_KEY: "k", MODE: "live" }))).text();
-check("/run test previews both groups and posts nothing",
-  [testPage.includes("group 1 (ru)"), testPage.includes("group 2 (en)"), network.some((n) => n.url.startsWith("https://api.telegram.org"))],
-  [true, true, false]);
+const tgCalls = network.filter((n) => n.url.startsWith("https://api.telegram.org")).map((n) => n.url.split("/").pop());
+check("/run test previews both groups, checks them, and posts nothing",
+  [testPage.includes("group 1 (ru)"), testPage.includes("group 2 (en)"), tgCalls],
+  [true, true, ["getChat", "getChat"]]);
 check("/run deliver is refused in shadow mode",
   (await worker.fetch(form({ key: "k", action: "deliver" }), wenv({ RUN_KEY: "k", MODE: "shadow" }))).status, 409);
 globalThis.fetch = realFetch;

@@ -20,7 +20,7 @@
 
 import { fetchNewest as realFetchNewest, SiteError } from "./site.js";
 import { translate as realTranslate, normalizeLang } from "./translate.js";
-import { parseChats, post as realPost, messagesFor } from "./telegram.js";
+import { parseChats, post as realPost, reach as realReach, messagesFor } from "./telegram.js";
 import { splitBlocks, headingCount, sha256Hex } from "./text.js";
 
 export class ConfigError extends Error {}
@@ -65,6 +65,7 @@ export async function runDaily(env, { dryRun = false, force = false, log = conso
   const fetchNewest = deps.fetchNewest || realFetchNewest;
   const translate = deps.translate || realTranslate;
   const post = deps.post || realPost;
+  const reach = deps.reach || realReach;
   const now = deps.now ? deps.now() : Date.now();
   const zone = env.TIME_ZONE || "America/New_York";
 
@@ -132,7 +133,10 @@ export async function runDaily(env, { dryRun = false, force = false, log = conso
       if (dryRun) {
         const messages = messagesFor(version.text, version.title);
         previews.push({ label: dest.label, code: dest.code, messages });
-        log(`${dest.label.padEnd(18)}: would post ${messages.length} message(s) via ${version.backend}`);
+        // Prove the token and the bot's membership without posting.
+        const kind = env.TELEGRAM_BOT_TOKEN ? await reach(env.TELEGRAM_BOT_TOKEN, dest.chat) : null;
+        log(`${dest.label.padEnd(18)}: would post ${messages.length} message(s) via ${version.backend}` +
+          (kind ? `; bot can reach this ${kind}` : "; bot token not set, Telegram not checked"));
       } else {
         const count = await post(env.TELEGRAM_BOT_TOKEN, dest.chat, version.text, version.title);
         await env.STATE.put(`delivered:${devo.date}:${dest.key}`,

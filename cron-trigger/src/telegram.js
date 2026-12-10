@@ -151,6 +151,17 @@ async function call(method, token, payload) {
   return body.result;
 }
 
+/**
+ * Can the bot reach this chat? Asks Telegram about the chat without posting:
+ * it fails if the token is wrong or revoked, or the bot is not in the group.
+ * Returns the chat's type ("group", "supergroup", ...), never its name.
+ */
+export async function reach(token, chat) {
+  if (!token) throw new TelegramError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
+  const result = await call("getChat", token, { chat_id: chat });
+  return result.type || "chat";
+}
+
 /** The messages a post becomes, ready to send: [html, ...]. */
 export function messagesFor(text, title) {
   const parts = split(render(text, title));
