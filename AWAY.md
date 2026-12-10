@@ -31,6 +31,12 @@ failed. A line saying `MISSING` or `PROBLEM` is the answer.
 **2. The Test button** -- needs the run key:
 <https://daily-grace-cron.dailygrace.workers.dev/run>
 
+This page is off unless the Worker has a `RUN_KEY` secret. To turn it on:
+dashboard → `daily-grace-cron` → **Settings** → **Variables and Secrets** →
+**Add** → type **Secret**, name `RUN_KEY`, value any long password of your
+own. Delete the secret to turn the page off again. Without it, a missed
+morning is retried at 06:30 and 07:30 and otherwise waits for the next day.
+
 **Test** runs the whole job without posting: it reads the site, translates,
 shows each group's message, and checks the bot can reach each group. Any
 error is printed in plain words.
