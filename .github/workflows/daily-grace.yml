@@ -43,11 +43,12 @@ name: Daily Grace
 on:
   schedule:
     # UTC. The devotional is posted at 06:00 Eastern by the Cloudflare Worker
-    # (cron-trigger/), which is 11:00 UTC in winter and 10:00 in summer. No
-    # slot here may be earlier than that delivery in either season, or a
-    # rare punctual run would post before 06:00 -- so the first is 12:00 UTC,
-    # 07:00 Eastern in winter. Lateness costs nothing here: these only matter
-    # on a morning the Worker failed, and GitHub's drift is measured in hours.
+    # (cron-trigger/), which is 11:00 UTC in winter and 10:00 in summer. The
+    # first slot here is 12:00 UTC, after that delivery in either season.
+    # But slot times are not when these run: GitHub starts them hours late,
+    # and a late evening slot can run after midnight, when the next day's
+    # devotional is already up. DELIVER_NOT_BEFORE below is what actually
+    # keeps them from posting before 06:00 Eastern.
     - cron: "0 12 * * *"
     - cron: "30 13 * * *"
     - cron: "0 15 * * *"
@@ -120,6 +121,12 @@ jobs:
           # "website" forces one source with no fallback -- set it as a
           # repository variable to steer a bad morning from a browser.
           DEVOTIONAL_SOURCE: ${{ vars.DEVOTIONAL_SOURCE }}
+          # GitHub's own schedule runs hours late, and a late evening slot
+          # can land after midnight, once the website has posted the next
+          # day's devotional (it did on 10 Dec 2026, delivering at 00:35).
+          # So those runs may not deliver before 06:00 Eastern. The Worker's
+          # 06:00 dispatch and manual runs are not held back.
+          DELIVER_NOT_BEFORE: ${{ github.event_name == 'schedule' && '06:00 America/New_York' || '' }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
           # Passed through the environment rather than interpolated into the

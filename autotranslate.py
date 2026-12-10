@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import os
 import sys
+from datetime import datetime
 
 import daily_grace
 import fetch_daily_grace as fetcher
@@ -45,6 +46,38 @@ from fetch_daily_grace import FetchError
 
 def log(message: str) -> None:
     print(message, flush=True)
+
+
+def now_in(zone: str) -> datetime:
+    """The wall-clock time in `zone`. A function so tests can stand in a clock."""
+    from zoneinfo import ZoneInfo   # imported here: only runs that set a window need tzdata
+    return datetime.now(ZoneInfo(zone))
+
+
+def too_early() -> str:
+    """Why delivery must wait, or "" if it may go ahead.
+
+    DELIVER_NOT_BEFORE="06:00 America/New_York" holds a run back until that
+    time on the family's clock. The workflow sets it for GitHub's own
+    `schedule:` runs, which start hours late: a slot meant for the evening
+    can drift past midnight, after the website has posted the next day's
+    devotional, and deliver it at 00:35. The Cloudflare Worker dispatches at
+    06:00 and passes; a manual run is not held back.
+    """
+    spec = os.environ.get("DELIVER_NOT_BEFORE", "").strip()
+    if not spec:
+        return ""
+    hhmm, _, zone = spec.partition(" ")
+    try:
+        hour, minute = (int(x) for x in hhmm.split(":"))
+        now = now_in(zone.strip())
+    except Exception:
+        raise FetchError(f"DELIVER_NOT_BEFORE={spec!r} is not like "
+                         '"06:00 America/New_York".')
+    if (now.hour, now.minute) < (hour, minute):
+        return (f"it is {now:%H:%M} in {zone.strip()}; deliveries start at "
+                f"{hour:02d}:{minute:02d}")
+    return ""
 
 
 def extra_destinations(default_code: str) -> list[dict]:
@@ -186,6 +219,13 @@ def run(language: str, dry_run: bool, force: bool, show: bool,
     if not skip_telegram and telegram.main_language():
         code = translator.normalize_lang(telegram.main_language())
     extras = [] if skip_telegram else extra_destinations(default_code)
+
+    # Not before the morning slot, however late GitHub ran this. Checked
+    # before fetching, so a held-back run costs nothing. --force overrides.
+    waiting = too_early()
+    if waiting and not force:
+        log(f"too early         : {waiting} -- nothing to do")
+        return 0
 
     # 1. What is the newest devotional? The website first, the email if the
     #    website cannot be read (see source.py).

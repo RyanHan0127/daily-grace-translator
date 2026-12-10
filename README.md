@@ -86,7 +86,9 @@ independent, so dense retries bought nothing — and they signed in to Gmail
 from moving datacentre IPs often enough to get the App Password revoked once.
 An API dispatch, by contrast, starts in zero seconds, every time measured.
 A sparse `schedule:` remains as a backstop for the morning the Worker itself
-breaks, with no slot before 07:00 Eastern. [AUTOMATION.md](AUTOMATION.md) and
+breaks. Its runs are held back from delivering before 06:00 Eastern
+(`DELIVER_NOT_BEFORE`), because GitHub starts them hours late and an evening
+slot can otherwise land after midnight, once the next day's devotional is up. [AUTOMATION.md](AUTOMATION.md) and
 [cron-trigger/README.md](cron-trigger/README.md) have the measurements.
 
 The job can also run from a **scheduled task on your own machine**

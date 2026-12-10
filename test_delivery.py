@@ -251,6 +251,51 @@ check("a malformed list fails with a clear error, before anything is posted",
 rc = job(done_main=True, done_extra=True, force=True)
 check("--force redelivers everywhere", len(posts), 2)
 
+print("not before 06:00")
+from datetime import datetime as _dt  # noqa: E402
+real_now_in = autotranslate.now_in
+
+
+def at(hour, minute):
+    autotranslate.now_in = lambda zone: _dt(2026, 12, 10, hour, minute)
+
+
+os.environ["DELIVER_NOT_BEFORE"] = "06:00 America/New_York"
+try:
+    at(0, 35)
+    rc = job()
+    check("a late backup run at 00:35 posts nothing and records nothing",
+          (posts, records, rc), ([], [], 0))
+    check("... and says why", any(line.startswith("too early") and "00:35" in line
+                                  for line in logged), True)
+    at(5, 59)
+    rc = job()
+    check("05:59 is still too early", posts, [])
+    at(6, 0)
+    rc = job()
+    check("06:00 delivers to both groups", len(posts), 2)
+    at(0, 35)
+    rc = job(force=True)
+    check("--force overrides the window", len(posts), 2)
+    os.environ["DELIVER_NOT_BEFORE"] = "six o'clock"
+    posts.clear()
+    try:
+        autotranslate.run("Russian", dry_run=False, force=False, show=False)
+        outcome = "ran"
+    except autotranslate.FetchError as exc:
+        outcome = "not like" in str(exc)
+    check("a malformed window is refused before anything is posted",
+          (outcome, posts), (True, []))
+finally:
+    os.environ.pop("DELIVER_NOT_BEFORE", None)
+    autotranslate.now_in = real_now_in
+
+at_unset = job()
+check("with no window set (Worker and manual runs) it delivers any time",
+      len(posts), 2)
+check("the real clock reads New York time",
+      real_now_in("America/New_York").tzinfo is not None, True)
+
 print()
 print(f"{ok} passed, {fails} failed")
 sys.exit(1 if fails else 0)
