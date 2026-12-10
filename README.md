@@ -1,10 +1,9 @@
 # Daily Grace
 
-Fetches the **Daily Grace Inspiration** devotional from josephprince.org,
-strips it back to just the devotional, translates it, and delivers it — to
-Telegram groups at 06:00 Eastern each morning, each in its own language, by a
-Cloudflare Worker; or locally, to a small reading view, a terminal command, or
-a Claude Code slash command.
+Every morning at 06:00 Eastern, this posts the **Daily Grace Inspiration**
+devotional from josephprince.org to Telegram groups — translated into each
+group's language by Claude, or in the original English. It runs as one
+Cloudflare Worker, on the Free plan, with no machine left on.
 
 Built because reading a daily devotional in a second language meant copying it
 out of Gmail by hand every morning, deleting the ads and footers, and pasting it
@@ -18,88 +17,83 @@ flowchart LR
     W --> L["Local tools<br/>reading view · terminal"]
 ```
 
-The morning delivery is one Cloudflare Worker, in JavaScript
-([`cron-trigger/`](cron-trigger/)). The local tools are Python; every core
-script there is standard library only. A Claude or OpenAI key needs
-one package and is worth having: as of October 2026 Google's free endpoint
-answers with HTTP 429, so the keyless path is no longer dependable.
+There are two halves:
 
-## What it does
+- **The morning delivery** — a Cloudflare Worker in JavaScript
+  ([`cron-trigger/`](cron-trigger/)). This is what the groups get.
+- **Local tools** — Python, standard library only: a reading view for the
+  past week, a terminal command, and a Claude Code slash command.
 
-- **Reads the website first.** The devotional is posted to
-  josephprince.org every day, and the post is the source of truth: some
-  mornings the newsletter email never arrives, but the post is still up. The
-  post page marks its title, verse and reference, so it needs none of the
-  email repairs below. Images and their captions are dropped, and the text
-  ends at the book credit. If the site is down, has changed its layout, or has
-  not posted for two days — or has not posted today's yet while the email
-  already has it — the email is read instead (`source.py`).
-- **Delivers itself.** At 06:00 Eastern each morning the translated
-  devotional is posted to a Telegram group. Nothing to open. More groups can
-  be added, each in its own language — or in the original English, which
-  needs no translation at all ([TELEGRAM.md](TELEGRAM.md#more-than-one-group)).
-- **Pulls the last 7 days** in one press, newest in the centre and the week
-  listed down the side; click any day to read it.
-- **Strips the newsletter furniture** from the email fallback — tracking
-  links, book promotions,
-  the offer blocks, the pastor's sign-off note, unsubscribe footer, and postal
-  address. The book credit that closes the devotional is **kept**, and doubles
-  as the stopping point: everything below it belongs to the newsletter.
-- **Repairs the formatting.** These emails break paragraphs mid-sentence at
-  bold spans, and separate paragraphs with a single newline rather than a blank
-  line. Both are reconstructed (see [Design notes](#design-notes)).
-- **Keeps the author's emphasis.** Bold and italic survive from the email
-  through translation to Telegram and the reading view, wrapping the words in
-  the target language that carry the emphasis of the English ones.
+## The morning delivery
+
+- **Reads the website.** The devotional is posted to josephprince.org every
+  day around midnight Eastern, and the post is the source of truth: it
+  arrives even on mornings the newsletter email does not. The post page labels
+  its title, verse and reference, so the text comes out clean. Images and
+  their captions are dropped, and the text ends at the book credit.
+- **Translates once per language**, with Claude Haiku, following a brief that
+  keeps the Russian Synodal Bible's book names and Psalm numbering, one
+  consistent form of address, and the author's bold and italics. English
+  groups get the original and cost nothing.
+- **Posts at 06:00 Eastern, all year.** Cloudflare's scheduler only speaks
+  UTC, so the Worker fires at both the winter and the summer UTC times and
+  acts on whichever is 06:00 in New York; nobody edits anything when the
+  clocks change. Retries at 06:30 and 07:30.
+- **Never posts twice.** Each group's delivery is recorded in the Worker's
+  storage. A retry skips groups that already have the day, posts only to one
+  that failed, and reuses the stored translation rather than paying for a
+  second one.
+- **Many groups, many languages.** The groups are one secret, JSON grouped by
+  language — `{"Russian": [...], "English": [...]}`. See
+  [TELEGRAM.md](TELEGRAM.md#more-than-one-group).
+- **Checkable from a phone.** A status page reports the configuration and the
+  last delivery, and triggers nothing. An optional `/run` page, off unless a
+  `RUN_KEY` secret is set, can test the whole job without posting or deliver
+  by hand.
+
+| Doc | For |
+|---|---|
+| [AUTOMATION.md](AUTOMATION.md) | Setting it up from scratch. |
+| [TELEGRAM.md](TELEGRAM.md) | The bot, chat ids, and several groups. |
+| [AWAY.md](AWAY.md) | A morning that goes wrong: what to check and fix, from a phone. |
+| [cron-trigger/README.md](cron-trigger/README.md) | How the Worker is built, configured, tested and deployed. |
+
+It took three versions to get here — a Windows scheduled task on a machine
+that would not wake, then GitHub Actions, whose scheduled runs started six to
+ten hours late and once posted at 00:35, then GitHub triggered on time by the
+Worker — before the Worker took the whole job in December 2026.
+[cron-trigger/README.md](cron-trigger/README.md) has the measurements; the
+earlier versions are in the git history.
+
+## The local tools
+
+Optional. The groups get the devotional without any of this.
+
+- **Reading view** — the last 7 days in one press, newest in the centre and
+  the week down the side; click any day to read it.
+- **Terminal** — prints today's devotional, translated, and copies it.
+- **Claude Code** — a `/daily-grace` slash command.
 - **Translates** to Russian by default, or any of eight other languages, with
   **English — original** to skip translation entirely.
 - **Caches everything** as plain `.txt` files, keyed by a fingerprint of the
-  cleaned English. Re-pressing is instant; tomorrow only tomorrow's devotional
-  is translated.
-- **Never modifies your mailbox.** IMAP is opened read-only, so nothing is
-  marked read, moved, or deleted.
+  cleaned English. Re-pressing is instant.
+- **Reads the website first, the email as a fallback.** If the site is down,
+  has changed its layout, or has not posted today's yet while the email
+  already has it, the newsletter is read from Gmail instead (`source.py`) —
+  stripped of its tracking links, promotions and footers, with its broken
+  paragraphs repaired. The mailbox is opened read-only.
 
-## Automatic delivery
-
-[AUTOMATION.md](AUTOMATION.md) sets it up; [TELEGRAM.md](TELEGRAM.md) covers
-the bot and the groups; [AWAY.md](AWAY.md) is the runbook for a morning that
-goes wrong.
-
-**At 06:00 Eastern every morning** a Cloudflare Worker reads the devotional
-from josephprince.org, translates it once per language with Claude, and posts
-it to every Telegram group it is given — `{"Russian": [...], "English":
-[...]}` — about a minute later. English groups get the original and cost
-nothing. Retries at 06:30 and 07:30 post only to a group that missed out.
-Cloudflare's scheduler only speaks UTC, so the Worker fires at both the
-winter and the summer UTC times and acts on whichever is 06:00 in New York;
-nobody edits anything when the clocks change.
-
-Each group's delivery is recorded in the Worker's storage, so every run and
-retry is safe to repeat: a group that already has the day is skipped, and a
-group that failed is the only one retried. A status page reports the
-configuration and the last run, and a key-protected `/run` page can test the
-whole job without posting, or deliver by hand.
-
-It runs on Cloudflare's Free plan. Getting there took three versions — a
-Windows scheduled task on a machine that would not wake, then GitHub Actions,
-whose scheduled runs started six to ten hours late and once posted at 00:35,
-then GitHub triggered on time by the Worker — before the Worker took the
-whole job. [cron-trigger/README.md](cron-trigger/README.md) has the
-measurements; the earlier versions are in the git history.
-
-## Requirements
+### Requirements
 
 - Python 3.9+
-- A Claude or OpenAI key, in practice — see below
-- Optional, for the local tools only: a Gmail account subscribed to the
-  devotional and a Google App Password, so the reading view can fall back to
-  the newsletter email when the website cannot be read
+- A Claude or OpenAI key, in practice: as of October 2026 Google's free
+  translation endpoint answers with HTTP 429, so the keyless path is no
+  longer dependable.
+- Optional: a Gmail account subscribed to the devotional and a Google App
+  Password, for the email fallback.
+- Optional: Claude Code, for the `/daily-grace` command.
 
-The morning delivery needs none of this — see [AUTOMATION.md](AUTOMATION.md).
-
-Optional: Claude Code, if you want the `/daily-grace` command.
-
-## Setup
+### Setup
 
 ```bash
 git clone https://github.com/RyanHan0127/daily-grace-translator.git
@@ -111,44 +105,25 @@ cd daily-grace-translator
 powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
 ```
 
-Then create your credentials:
-
-1. Enable 2-Step Verification — <https://myaccount.google.com/signinoptions/two-step-verification>
-2. Create an App Password — <https://myaccount.google.com/apppasswords>
-3. Run the setup helper:
+Then fill in `.env` with the setup helper. It prompts for each value, hides
+secrets as you type, writes `.env`, and tries the credentials so you know
+straight away whether they work:
 
 ```bash
-python3 setup_env.py
+python3 setup_env.py            # or: python3 setup_env.py --check
+pip install anthropic           # or: pip install openai -- whichever key you set
 ```
 
-It prompts for each value, hides the secrets as you type them, writes `.env`
-for you, and then actually tries the credentials so you find out immediately
-whether they work. Nothing is echoed back and nothing reaches your shell
-history. To re-check later without changing anything:
-
-```bash
-python3 setup_env.py --check
-```
-
-(Editing `.env` by hand works just as well — copy `.env.example` and fill it in.)
-
-If you set a Claude or OpenAI key, install the matching package once — the key
-alone is not enough, and the checker will tell you so:
-
-```bash
-pip install anthropic     # or: pip install openai
-```
-
-An App Password is a single-purpose 16-character key. It is not your Google
-password, it only grants mail access, and it can be revoked on its own at any
-time. `.env` is gitignored and never leaves your machine.
+(Editing `.env` by hand works just as well — copy `.env.example`.) For the
+email fallback, turn on 2-Step Verification and create an App Password at
+<https://myaccount.google.com/apppasswords>: a single-purpose key that only
+grants mail access and can be revoked on its own. `.env` is gitignored and
+never leaves your machine.
 
 macOS users: see [SETUP-MAC.md](SETUP-MAC.md) for a step-by-step walkthrough,
 including the Gatekeeper warnings that trip up unsigned scripts.
 
-## Usage
-
-Most days you use none of these — the morning job has already delivered.
+### Usage
 
 **Reading view** — the week, in a browser:
 
@@ -169,9 +144,6 @@ python3 daily_grace.py -l English      # no translation, just cleaned
 python3 daily_grace.py --fresh         # ignore the cache for today
 ```
 
-**The morning job**, by hand: the Worker's `/run` page (see [AWAY.md](AWAY.md))
-can test it without posting, or deliver now.
-
 **Claude Code**:
 
 ```
@@ -183,42 +155,49 @@ can test it without posting, or deliver now.
 
 Google Translate does not know that English *Psalm 103* is *Псалом 102* in the
 Russian Synodal Bible, drifts between formal and informal address inside a
-paragraph, and renders "devotional" as *молитва* (prayer).
+paragraph, and renders "devotional" as *молитва* (prayer). A model given the
+translation brief in `translate.py` does not.
 
-Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env` and those problems go
-away everywhere at once — the reading view, the terminal command, and the
-automatic job all pick it up, because the translator is chosen from the
-environment rather than wired into each entry point. Whichever key is present
-wins; set `TRANSLATOR` to force a particular one, and `CLAUDE_MODEL` to pick a
-model (`claude-haiku-5-5` costs a few cents a month and is plenty for this).
-All entry points share one cache.
+Locally, set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env`: the reading
+view and the terminal command both pick it up, and share one cache. Whichever
+key is present wins; `TRANSLATOR` forces one, `CLAUDE_MODEL` picks the model.
+The Worker uses the same brief, ported to JavaScript, with its own
+`ANTHROPIC_API_KEY` secret and the model set in `cron-trigger/wrangler.toml`
+(`claude-haiku-5-5`, about a tenth of a cent per translation).
 
 ## Project structure
 
 | File | Role |
 |---|---|
-| `telegram.py` | Posting to a Telegram group, plus chat-id discovery. |
-| `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
-| `cron-trigger/` | The Cloudflare Worker that does the morning delivery: site → translate → Telegram, at 06:00 Eastern. Its own README lists its files. |
-| `AWAY.md` | Runbook for a morning that goes wrong: what to check and how to repair it, all from a phone browser. |
-| `app.py` | Local web server. Loopback only; serves one page and one API route. |
+| `cron-trigger/` | The Cloudflare Worker: site → translate → Telegram at 06:00 Eastern, with its tests. Its own README lists its files. |
+| `AUTOMATION.md`, `TELEGRAM.md`, `AWAY.md` | Setting up the morning delivery, the Telegram side, and the runbook. |
+| `app.py` | Local web server for the reading view. Loopback only; one page and one API route. |
 | `index.html` | The reading view. |
-| `source.py` | Chooses the source: the website, or the email if the website fails. |
-| `fetch_web.py` | Reads the devotional from josephprince.org. `python fetch_web.py` prints today's. |
+| `daily_grace.py` | Terminal entry point; boilerplate stripping, paragraph and emphasis repair. |
+| `source.py` | Chooses the source for the local tools: the website, or the email if the website fails. |
+| `fetch_web.py` | Reads the devotional from josephprince.org. `python3 fetch_web.py` prints today's. |
 | `fetch_daily_grace.py` | The email fallback: IMAP fetch, MIME walking, HTML→text, emphasis extraction. |
-| `daily_grace.py` | Boilerplate stripping, paragraph and emphasis repair, terminal entry point. |
 | `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
-| `test_markers.py` | Checks the block-marker round trip. `python test_markers.py`. |
-| `test_web.py` | Checks the website reader and the fallback, offline. `python test_web.py`. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
+| `telegram.py` | Local helpers: `--discover` lists the chats the bot can see, `--test` posts a test message. |
+| `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
+| `test_web.py`, `test_markers.py` | Offline checks for the website reader and the paragraph markers. |
 | `install.sh`, `install.ps1` | Installers. |
 | `command-template.md` | Source for the Claude Code slash command. |
-| `translations/<lang>/<date>.txt` | Output. Gitignored. |
+| `translations/<lang>/<date>.txt` | Local output. Gitignored. |
 
 ## Design notes
 
 The interesting problems were not the fetching.
+
+**One reader, two languages.** The Worker's site reader is a literal port of
+`fetch_web.py`, and a test checks it produces byte-identical output to the
+Python on 27 real posts. It parses only the cards on the listing and the
+article on the post, not the ~200 KB of menus and scripts around them: that
+brings it to about a millisecond, inside the Free plan's 10 ms of CPU per
+run. Retries that find every group already served answer from storage and
+never load the site.
 
 **The website needed none of what follows.** Its post page labels the title,
 verse and reference, and every paragraph is a real `<p>`. So website text
@@ -271,8 +250,9 @@ stray triple asterisks, and the book credit present on every one.
 ## Privacy
 
 - The morning delivery's keys (Claude, the Telegram bot) and the group chat
-  ids are secrets on the Cloudflare Worker. Its logs are private to the
-  Cloudflare account, and never contain a chat id or the devotional.
+  ids are secrets on the Cloudflare Worker, and nowhere in this repository.
+  Its logs are private to the Cloudflare account, and never contain a chat id
+  or the devotional.
 - For the local tools, an App Password lives in `.env`, gitignored, and is
   sent only to Gmail. The mailbox is opened **read-only**.
 - The web server binds to `127.0.0.1` — unreachable from your network — and
@@ -287,6 +267,6 @@ stray triple asterisks, and the book credit present on every one.
 
 The devotional is written and published by Joseph Prince Ministries. This is a
 personal reading tool for a devotional you already subscribe to: it reads the
-one public page posted each day — two requests per run (the listing and the
-post), and a handful of runs a morning — and translates it for a family group. It does not crawl the site, and
+one public page posted each day — two requests a morning, the listing and the
+post — and translates it for family groups. It does not crawl the site, and
 this repository does not rehost or republish the devotional.
