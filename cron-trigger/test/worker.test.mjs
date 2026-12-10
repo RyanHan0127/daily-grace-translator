@@ -253,7 +253,8 @@ check("result lists both", r.delivered, ["group 1 (ru)", "group 2 (en)"]);
 check("no chat id in the log", logged.some((l) => l.includes(MAIN) || l.includes(EN)), false);
 
 r = await job(e);
-check("second run: nothing posted", [posts.length, logged.at(-1)], [0, "already delivered: nothing to do"]);
+check("second run: nothing posted, website not even read",
+  [posts.length, logged.length, logged[0]], [0, 1, "already delivered: nothing to do (2026-12-10, every group)"]);
 
 e = env({ STATE: kv() });
 failChat = EN;
@@ -317,7 +318,6 @@ globalThis.fetch = async (input, init = {}) => {
       usage: { input_tokens: 10, output_tokens: 10 } }), { headers: { "content-type": "application/json" } });
   }
   if (url.startsWith("https://api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: {} }));
-  if (url.startsWith("https://api.github.com")) return new Response(null, { status: 204 });
   throw new Error(`unexpected fetch ${url}`);
 };
 const consoleLog = console.log, consoleErr = console.error;
@@ -325,9 +325,9 @@ const out = [];
 const capture = () => { out.length = 0; console.log = (s) => out.push(s); console.error = (s) => out.push(`E ${s}`); };
 const release = () => { console.log = consoleLog; console.error = consoleErr; };
 const wenv = (over = {}) => ({ ...env({ STATE: kv(), ANTHROPIC_API_KEY: "sk-test", CLAUDE_MODEL: "claude-haiku-5-5",
-  LOCAL_SLOTS: "06:00,06:30,07:30", GITHUB_REPO: "o/r", WORKFLOW_FILE: "w.yml", GITHUB_TOKEN: "ghp_x" }), ...over });
+  LOCAL_SLOTS: "06:00,06:30,07:30" }), ...over });
 
-let we = wenv({ MODE: "live" });
+let we = wenv();
 capture(); network.length = 0;
 await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T10:00:00Z") }, we);
 release();
@@ -344,20 +344,14 @@ check("06:00 live: reads the site, translates once, posts to both groups",
 check("the real SDK sends the beta header and fallback", [anthropicCall.url.includes("/v1/messages"),
   JSON.stringify(anthropicCall.headers).includes("server-side-fallback-2026-07-01"),
   JSON.parse(anthropicCall.body).fallbacks], [true, true, "default"]);
-check("no GitHub dispatch in live mode", network.some((n) => n.url.startsWith("https://api.github.com")), false);
-
-we = wenv({ MODE: "shadow" });
+check("nothing is sent to GitHub", network.some((n) => n.url.startsWith("https://api.github.com")), false);
 capture(); network.length = 0;
-await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T11:00:00Z") }, we);
+await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T11:30:00Z") }, we);
 release();
-check("shadow: dispatches GitHub, posts nothing, rehearses the whole job",
-  [network.some((n) => n.url.startsWith("https://api.github.com")),
-   network.some((n) => n.url.includes("/sendMessage")),
-   out.filter((l) => l.startsWith("[rehearsal] group")).length,
-   [...we.STATE.store.keys()].some((k) => k.startsWith("delivered:"))],
-  [true, false, 2, false]);
+check("06:30 retry after a full delivery: answered from storage, website not loaded",
+  [network.length, out.some((l) => l.startsWith("already delivered: nothing to do (2026-12-10"))], [0, true]);
 
-const statusText = await (await worker.fetch(new Request("https://x/"), wenv({ MODE: "live" }))).text();
+const statusText = await (await worker.fetch(new Request("https://x/"), wenv())).text();
 check("status page: groups by language, no ids, no secrets",
   [statusText.includes("groups     : 2 (ru, en)"), statusText.includes(MAIN), statusText.includes("sk-test"), statusText.includes("123:abc")],
   [true, false, false, false]);
@@ -366,13 +360,14 @@ const form = (fields) => new Request("https://x/run", { method: "POST", body: ne
 check("/run GET runs nothing", [(await worker.fetch(new Request("https://x/run"), wenv({ RUN_KEY: "k" }))).status], [200]);
 check("/run with a wrong key", (await worker.fetch(form({ key: "nope", action: "deliver" }), wenv({ RUN_KEY: "k" }))).status, 403);
 network.length = 0;
-const testPage = await (await worker.fetch(form({ key: "k", action: "test" }), wenv({ RUN_KEY: "k", MODE: "live" }))).text();
+const testPage = await (await worker.fetch(form({ key: "k", action: "test" }), wenv({ RUN_KEY: "k" }))).text();
 const tgCalls = network.filter((n) => n.url.startsWith("https://api.telegram.org")).map((n) => n.url.split("/").pop());
 check("/run test previews both groups, checks them, and posts nothing",
   [testPage.includes("group 1 (ru)"), testPage.includes("group 2 (en)"), tgCalls],
   [true, true, ["getChat", "getChat"]]);
-check("/run deliver is refused in shadow mode",
-  (await worker.fetch(form({ key: "k", action: "deliver" }), wenv({ RUN_KEY: "k", MODE: "shadow" }))).status, 409);
+network.length = 0;
+await worker.fetch(form({ key: "k", action: "deliver" }), wenv({ RUN_KEY: "k" }));
+check("/run deliver posts to both groups", network.filter((n) => n.url.endsWith("/sendMessage")).length, 2);
 globalThis.fetch = realFetch;
 
 console.log(`\n${ok} passed, ${fails} failed`);

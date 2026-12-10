@@ -73,6 +73,19 @@ export async function runDaily(env, { dryRun = false, force = false, log = conso
   if (!env.TELEGRAM_BOT_TOKEN && !dryRun) throw new ConfigError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
   const dests = await destinations(env);
 
+  // 0. Already done today? The 06:30 and 07:30 retries usually are, and
+  //    answering from storage alone keeps them to a couple of milliseconds
+  //    of CPU -- the Free plan allows 10 per run, and reading the website is
+  //    most of what a run costs.
+  if (!force) {
+    const today = dateIn(now, zone);
+    const done = await Promise.all(dests.map((d) => env.STATE.get(`delivered:${today}:${d.key}`)));
+    if (done.every((v) => v !== null)) {
+      log(`already delivered: nothing to do (${today}, every group)`);
+      return { date: today, delivered: [], failed: [], previews: [] };
+    }
+  }
+
   // 1. The newest devotional on the website.
   const devo = await fetchNewest();
   log(`newest devotional : ${devo.date}`);

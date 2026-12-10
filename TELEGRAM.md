@@ -65,31 +65,23 @@ That number, minus sign included, is your chat id.
 > Nothing listed? The bot was added but no slash-message was sent, or it was
 > sent before the bot joined. Send `/hello` again and re-run.
 
-## 4. Save both values
+## 4. Save both values on the Worker
 
-**Locally** — add to `.env`:
+The Cloudflare Worker does the posting, so both values are secrets on it:
+Cloudflare dashboard → **Workers & Pages** → `daily-grace-cron` →
+**Settings** → **Variables and Secrets** → **Add**, type **Secret**.
 
-```
-TELEGRAM_BOT_TOKEN=8123456789:AAH...
-TELEGRAM_CHAT_ID=-1001234567890
-```
-
-**On GitHub**, so the scheduled job can post:
-
-| Where | Name | Value |
-|---|---|---|
-| **Secrets** | `TELEGRAM_BOT_TOKEN` | the token |
-| **Secrets** | `TELEGRAM_CHAT_ID` | the id |
-
-Both go under the `Daily Devotional Translator` environment (repo
-**Settings** → **Environments**), not repository secrets: the job names the
-environment, so only its secrets reach the run.
+| Name | Value |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | the token |
+| `TELEGRAM_CHAT_ID` | the id, or JSON for several groups (below) |
 
 The token is the credential: anyone holding it can post as the bot. The chat
 id alone cannot read or post to the group, but it identifies a family chat,
-and every value the job reads from Variables is printed in plain text in the
-run log -- which anyone can read on a public repository. Secrets are masked
-as `***`. (A `TELEGRAM_CHAT_ID` variable still works, as a fallback.)
+so it is a secret too. Neither ever appears in the Worker's logs.
+
+(For the local tools, the same two names in `.env` let `python3 telegram.py
+--test` post a test message.)
 
 ## More than one group
 
@@ -106,66 +98,31 @@ One bot can post to as many groups as you like, each in its own language.
 Any language `TARGET_LANGUAGE` accepts works as a key, and a language can
 list several groups. **English** is the cleaned original: no translation, no
 model call, no cost. A plain list, `["-100…", "-200…"]`, is all English. Ids
-work as strings or numbers, and a GitHub secret can hold the JSON on several
-lines; in `.env` it has to be on one.
+work as strings or numbers. A single plain chat id, with no JSON, also works:
+that group gets `TARGET_LANGUAGE` (Russian unless changed in
+`cron-trigger/wrangler.toml`).
 
-**Keep the main group first.** The first chat listed is delivered alongside
-the email and keeps the original delivery record; moving another group into
-first place would make the job think that group already had the morning's
-post, or post twice to the old first group, for one day.
+Each group keeps its own delivery record in the Worker's storage, so a group
+that fails one morning is retried by the next run without the others getting
+it twice. The order of the groups does not matter.
 
 A mistake in the JSON stops the run before anything is posted, and the error
-says where -- by line and column, or by language and position -- without
-printing any chat id into the public log.
-
-A single plain chat id, with no JSON, still works: that group gets
-`TARGET_LANGUAGE`.
+says where -- by position, or by language and entry -- without printing any
+chat id.
 
 For each new group: add the bot to it, then find its chat id. The simplest way
-without a terminal is Telegram Web — open the group at <https://web.telegram.org/a/>
-and the id is the number at the end of the address, after the `#`, minus sign
-included. With the repository on a computer, `python telegram.py --discover`
-lists every chat the bot can see.
-
-Each group keeps its own delivery record, filed in the same Gmail label, so a
-group that fails one morning is retried by the next run without the other
-groups getting it twice. All groups are checked in a single Gmail sign-in.
+without a terminal is Telegram Web -- open the group at
+<https://web.telegram.org/a/> and the id is the number at the end of the
+address, after the `#`, minus sign included. With the repository on a
+computer, `python3 telegram.py --discover` lists every chat the bot can see.
 
 ## 5. Test
 
-```bash
-python3 telegram.py --test
-```
-
-Posts "Daily Grace is connected." to the group. Then a full rehearsal that
-sends nothing:
-
-```bash
-python3 autotranslate.py --dry-run --force
-```
-
-Look for `telegram : would post 1 message(s)`.
-
----
-
-## Turning email off
-
-Once the group is getting the devotional, the email is probably redundant.
-Set the recipient list to `none` -- in `.env` locally, and as the
-`DELIVER_TO` variable on GitHub:
-
-```
-DELIVER_TO=none
-```
-
-Telegram then becomes the only delivery.
-
-The job still has to know which days it has already done, or every run of the
-morning would post the devotional again -- sixteen copies in the family chat.
-With no sent email to serve as that record, it files a one-line note into a
-**Daily Grace** label in your own mailbox instead. Nothing is transmitted,
-nothing arrives in an inbox, and it is marked read on arrival. You can ignore
-the label entirely; deleting it only causes one duplicate post.
+Open `https://daily-grace-cron.dailygrace.workers.dev/run`, enter the run key,
+and press **Test**. It reads today's devotional, translates it, shows exactly
+what each group would get, and asks Telegram whether the bot can reach each
+group -- without posting anything. Look for `bot can reach this group` on
+every line.
 
 ## How it behaves
 
@@ -173,30 +130,23 @@ the label entirely; deleting it only causes one duplicate post.
 Most days fit in one; longer ones are split between paragraphs, never
 mid-sentence, and numbered `(1/2)`.
 
-**The title is bold**, the rest is plain text.
+**The title is bold**, and the author's bold and italics come through.
 
-**Telegram is posted before the email.** The sent email is what marks the day
-as delivered, so if Telegram fails there is no marker and the next run — five
-minutes later — retries both. Nothing is silently skipped.
-
-The trade-off: while Telegram is failing, the email waits too. If Telegram is
-down and you just want the email:
-
-```bash
-python3 autotranslate.py --skip-telegram
-```
-
-**No duplicate posts.** Once a day is delivered the marker exists, and every
-later run that morning exits without posting.
+**No duplicate posts.** Once a group has the day, every later run that
+morning skips it; the 06:30 and 07:30 retries only post to a group that
+failed.
 
 ## If something goes wrong
 
+The **Test** button above names the problem; so does the Worker's log in the
+Cloudflare dashboard (`daily-grace-cron` → **Observability**).
+
 | Message | Cause |
 |---|---|
-| `chat not found` | Wrong id, or the bot was removed from the group. Re-run `--discover`. |
-| `bot was blocked by the user` / `bot is not a member` | The bot was kicked. Add it again. |
-| `Unauthorized` | The token is wrong, or BotFather revoked it. |
-| `not configured, skipping` | One of the two values is missing. |
+| `chat not found` | Wrong id, or the bot was removed from the group. |
+| `bot was kicked` / `bot is not a member` | Add the bot to the group again. |
+| `Unauthorized` | The token is wrong, or BotFather revoked it. Paste the current one into the Worker's `TELEGRAM_BOT_TOKEN`. |
+| `TELEGRAM_CHAT_ID is not set` | The secret is missing on the Worker. |
 
-The bot token never appears in logs or error messages — it is stripped out
-before anything is printed.
+The bot token never appears in logs or error messages -- it is stripped out
+before anything is written.

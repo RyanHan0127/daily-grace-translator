@@ -10,21 +10,11 @@ compatibility_date = "2026-09-01"
 #   TELEGRAM_BOT_TOKEN  the bot that posts
 #   TELEGRAM_CHAT_ID    JSON, chat ids grouped by language (see TELEGRAM.md)
 #   RUN_KEY             optional; turns on the /run form for manual runs
-#   GITHUB_TOKEN        shadow mode only, to dispatch the old workflow
 [vars]
-# "live": the Worker delivers. "shadow": GitHub Actions delivers and the
-# Worker rehearses alongside it, posting nothing (the migration week only).
-MODE = "shadow"
-
 # Groups with no language of their own get this one.
 TARGET_LANGUAGE = "Russian"
 CLAUDE_MODEL = "claude-haiku-5-5"
 CLAUDE_EFFORT = "medium"
-
-# Shadow mode only: the workflow it dispatches.
-GITHUB_REPO = "RyanHan0127/daily-grace-translator"
-WORKFLOW_FILE = "daily-grace.yml"
-GIT_REF = "main"
 
 # When the devotional is posted, on the family's clock. 06:00 is the delivery;
 # 06:30 and 07:30 are retries for a morning the website is late or a group

@@ -241,7 +241,7 @@ def main() -> int:
     if failures:
         print(f"{failures} check(s) failed -- see above.")
         return 1
-    print("All good. Next: python autotranslate.py --dry-run")
+    print("All good. Next: python3 app.py  (the local reading view)")
     return 0
 
 

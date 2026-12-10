@@ -11,21 +11,12 @@
  * decides which count: only firings that land on LOCAL_SLOTS in TIME_ZONE.
  * Nobody edits anything when the clocks change.
  *
- * MODE:
- *   live    the Worker delivers (the normal state)
- *   shadow  the migration rehearsal: GitHub Actions still delivers -- this
- *           dispatches it exactly as before -- and the Worker runs the whole
- *           job alongside it without posting or recording anything, logging
- *           what it would have sent, prefixed [rehearsal].
- *
  * The status page at / reports configuration only and triggers nothing. /run
  * is a small form for running the job by hand; it needs RUN_KEY, and a GET
  * never runs anything, so a link preview cannot set it off.
  */
 
 import { runDaily, destinations, dateIn } from "./pipeline.js";
-
-const GITHUB_API = "https://api.github.com";
 
 /** "HH:MM" of a moment, on the wall clock of `timeZone`. */
 export function localTime(ms, timeZone) {
@@ -38,38 +29,6 @@ export function localTime(ms, timeZone) {
 
 function slots(env) {
   return (env.LOCAL_SLOTS || "").split(",").map((s) => s.trim()).filter(Boolean);
-}
-
-function mode(env) {
-  return (env.MODE || "live").trim().toLowerCase() === "shadow" ? "shadow" : "live";
-}
-
-/** Shadow mode only: start the GitHub workflow, as this Worker used to. */
-async function dispatchGitHub(env) {
-  const url = `${GITHUB_API}/repos/${env.GITHUB_REPO}/actions/workflows/${env.WORKFLOW_FILE}/dispatches`;
-  let last = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "daily-grace-cron",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ ref: env.GIT_REF || "main" }),
-      });
-      if (res.status === 204) { console.log(`dispatched GitHub workflow (attempt ${attempt})`); return; }
-      last = `HTTP ${res.status} ${(await res.text()).slice(0, 300)}`;
-      if ([401, 403, 404, 422].includes(res.status)) break;
-    } catch (err) {
-      last = String(err);
-    }
-    if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 2000));
-  }
-  throw new Error(`could not dispatch the GitHub workflow: ${last}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -119,9 +78,6 @@ async function runPage(request, env) {
   }
   const action = String(form.get("action") || "test");
   const dryRun = action === "test";
-  if (!dryRun && mode(env) === "shadow") {
-    return page("<p>The Worker is in shadow mode: GitHub still delivers, so only Test is allowed.</p>" + FORM, 409);
-  }
 
   const lines = [];
   let result = null, error = null;
@@ -166,7 +122,6 @@ async function status(env) {
   const lines = [
     "daily-grace: alive",
     "",
-    `mode       : ${mode(env)}${mode(env) === "shadow" ? " (GitHub delivers; the Worker rehearses)" : ""}`,
     `slots      : ${env.LOCAL_SLOTS} ${env.TIME_ZONE}`,
     `now        : ${dateIn(now, env.TIME_ZONE)} ${localTime(now, env.TIME_ZONE)} ${env.TIME_ZONE}`,
     `groups     : ${groups}`,
@@ -189,18 +144,6 @@ export default {
     if (!slots(env).includes(local)) {
       console.log(`skip: ${local} ${env.TIME_ZONE} is not a delivery slot (${env.LOCAL_SLOTS}); ` +
         "this is the other side of daylight saving");
-      return;
-    }
-
-    if (mode(env) === "shadow") {
-      let dispatchError = null;
-      try { await dispatchGitHub(env); } catch (err) { dispatchError = err; console.error(err.message); }
-      try {
-        await runDaily(env, { dryRun: true, log: (l) => console.log(`[rehearsal] ${l}`) });
-      } catch (err) {
-        console.error(`[rehearsal] ERROR: ${err.message}`);
-      }
-      if (dispatchError) throw dispatchError;
       return;
     }
 

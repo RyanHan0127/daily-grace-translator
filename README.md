@@ -1,10 +1,10 @@
 # Daily Grace
 
-Fetches the **Daily Grace Inspiration** devotional from josephprince.org (or,
-if the site cannot be read, from the newsletter email), strips it back to just
-the devotional, translates it, and delivers it — to a Telegram group each
-morning, or to a small local reading view, a terminal command, or a Claude Code
-slash command.
+Fetches the **Daily Grace Inspiration** devotional from josephprince.org,
+strips it back to just the devotional, translates it, and delivers it — to
+Telegram groups at 06:00 Eastern each morning, each in its own language, by a
+Cloudflare Worker; or locally, to a small reading view, a terminal command, or
+a Claude Code slash command.
 
 Built because reading a daily devotional in a second language meant copying it
 out of Gmail by hand every morning, deleting the ads and footers, and pasting it
@@ -12,16 +12,15 @@ into a translator.
 
 ```mermaid
 flowchart LR
-    W["josephprince.org<br/>the post itself"] --> T
-    G["Gmail<br/>fallback, IMAP read-only"] --> S["Strip<br/>promos, notes, footers"]
-    S --> R["Repair<br/>paragraphs and emphasis"]
-    R --> T["Translate<br/>Claude · ChatGPT · Google"]
-    T --> M["Telegram<br/>the family group, each morning"]
-    T --> O["Reading view<br/>+ clipboard"]
-    T <--> C[("Cached<br/>translations")]
+    W["josephprince.org<br/>the post itself"] --> T["Translate<br/>Claude, once per language"]
+    T --> M["Telegram groups<br/>06:00 Eastern, each in its language"]
+    T <--> C[("Cloudflare KV<br/>delivery records, cache")]
+    W --> L["Local tools<br/>reading view · terminal"]
 ```
 
-Every core script is Python standard library only. A Claude or OpenAI key needs
+The morning delivery is one Cloudflare Worker, in JavaScript
+([`cron-trigger/`](cron-trigger/)). The local tools are Python; every core
+script there is standard library only. A Claude or OpenAI key needs
 one package and is worth having: as of October 2026 Google's free endpoint
 answers with HTTP 429, so the keyless path is no longer dependable.
 
@@ -62,55 +61,41 @@ answers with HTTP 429, so the keyless path is no longer dependable.
 
 ## Automatic delivery
 
-[AUTOMATION.md](AUTOMATION.md) sets up the version that needs nobody to open
-anything. [TELEGRAM.md](TELEGRAM.md) covers the group.
+[AUTOMATION.md](AUTOMATION.md) sets it up; [TELEGRAM.md](TELEGRAM.md) covers
+the bot and the groups; [AWAY.md](AWAY.md) is the runbook for a morning that
+goes wrong.
 
-Delivery goes to a **Telegram group**, so a family chat gets the devotional
-without anyone opening email at all. Email delivery to one or more inboxes is
-still supported; `DELIVER_TO=none` turns it off and leaves Telegram as the only
-destination.
+**At 06:00 Eastern every morning** a Cloudflare Worker reads the devotional
+from josephprince.org, translates it once per language with Claude, and posts
+it to every Telegram group it is given — `{"Russian": [...], "English":
+[...]}` — about a minute later. English groups get the original and cost
+nothing. Retries at 06:30 and 07:30 post only to a group that missed out.
+Cloudflare's scheduler only speaks UTC, so the Worker fires at both the
+winter and the summer UTC times and acts on whichever is 06:00 in New York;
+nobody edits anything when the clocks change.
 
-**At 06:00 Eastern every morning**, a Cloudflare Worker
-([`cron-trigger/`](cron-trigger/)) starts the job on GitHub Actions. The job
-reads the devotional from josephprince.org — or from the newsletter email, if
-the site fails or has not posted today's yet — translates it, and posts it to
-the group about a minute later. Retries at 06:30 and 07:30 cover a late
-morning. Cloudflare's scheduler only speaks UTC, so the Worker fires at both
-the winter and the summer UTC times and dispatches on whichever is 06:00 in
-New York; nobody edits anything when the clocks change.
+Each group's delivery is recorded in the Worker's storage, so every run and
+retry is safe to repeat: a group that already has the day is skipped, and a
+group that failed is the only one retried. A status page reports the
+configuration and the last run, and a key-protected `/run` page can test the
+whole job without posting, or deliver by hand.
 
-Why a Worker, and not GitHub's own `schedule:`: every day it delivered,
-GitHub's schedule ran between six and ten hours late. Scheduled runs queue
-behind the platform's load, and the drops are correlated rather than
-independent, so dense retries bought nothing — and they signed in to Gmail
-from moving datacentre IPs often enough to get the App Password revoked once.
-An API dispatch, by contrast, starts in zero seconds, every time measured.
-A sparse `schedule:` remains as a backstop for the morning the Worker itself
-breaks. Its runs are held back from delivering before 06:00 Eastern
-(`DELIVER_NOT_BEFORE`), because GitHub starts them hours late and an evening
-slot can otherwise land after midnight, once the next day's devotional is up. [AUTOMATION.md](AUTOMATION.md) and
-[cron-trigger/README.md](cron-trigger/README.md) have the measurements.
-
-The job can also run from a **scheduled task on your own machine**
-(`install_task.ps1`). That was the first version, and the machine story is in
-AUTOMATION.md: this board ignores every wake alarm it is given, so a second
-task holds it awake until the devotional is delivered. It runs at its own
-time, so turn it off if the Worker is delivering, or it will post first.
-
-There is no state file. Each delivery is recorded in your Gmail mailbox — as
-an `X-Daily-Grace: <date>` header on the sent email, or, when email is off, as
-a one-line note filed into a label and never transmitted. The job searches for
-that marker before doing any work. That makes it idempotent, so every trigger
-and retry can run freely, and self-healing, because a failed delivery leaves
-no marker and the next run retries.
+It runs on Cloudflare's Free plan. Getting there took three versions — a
+Windows scheduled task on a machine that would not wake, then GitHub Actions,
+whose scheduled runs started six to ten hours late and once posted at 00:35,
+then GitHub triggered on time by the Worker — before the Worker took the
+whole job. [cron-trigger/README.md](cron-trigger/README.md) has the
+measurements; the earlier versions are in the git history.
 
 ## Requirements
 
 - Python 3.9+
-- A Gmail account subscribed to the devotional — it holds the delivery
-  record, and its copy of the email is the fallback when the website fails
-- A Google App Password (2-Step Verification must be on)
-- A Claude or OpenAI key, in practice — see above
+- A Claude or OpenAI key, in practice — see below
+- Optional, for the local tools only: a Gmail account subscribed to the
+  devotional and a Google App Password, so the reading view can fall back to
+  the newsletter email when the website cannot be read
+
+The morning delivery needs none of this — see [AUTOMATION.md](AUTOMATION.md).
 
 Optional: Claude Code, if you want the `/daily-grace` command.
 
@@ -184,12 +169,8 @@ python3 daily_grace.py -l English      # no translation, just cleaned
 python3 daily_grace.py --fresh         # ignore the cache for today
 ```
 
-**The job itself**, by hand:
-
-```bash
-python3 autotranslate.py --dry-run     # translate and print, deliver nothing
-python3 autotranslate.py --force       # deliver even if today is already done
-```
+**The morning job**, by hand: the Worker's `/run` page (see [AWAY.md](AWAY.md))
+can test it without posting, or deliver now.
 
 **Claude Code**:
 
@@ -216,16 +197,10 @@ All entry points share one cache.
 
 | File | Role |
 |---|---|
-| `autotranslate.py` | The autonomous job: fetch → dedup → clean → translate → deliver. |
 | `telegram.py` | Posting to a Telegram group, plus chat-id discovery. |
-| `mailer.py` | SMTP delivery, the dedup marker, and the no-email marker. |
 | `setup_env.py` | Fills in `.env` with hidden prompts, then verifies the credentials. |
-| `install_task.ps1` | Registers the punctual Windows scheduled task. |
-| `scheduled_run.py` | What that task runs: logs to a file, since there is no console. |
-| `keep_awake.py` | Holds the machine awake overnight, for a board that will not wake. |
-| `.github/workflows/` | The job on GitHub Actions: manual, plus a sparse backstop schedule. |
-| `cron-trigger/` | Cloudflare Worker that starts that workflow at 06:00 Eastern, all year, so no machine need be left on. |
-| `AWAY.md` | Runbook for when the delivery machine is unattended: what to check and how to repair it, all from a browser. |
+| `cron-trigger/` | The Cloudflare Worker that does the morning delivery: site → translate → Telegram, at 06:00 Eastern. Its own README lists its files. |
+| `AWAY.md` | Runbook for a morning that goes wrong: what to check and how to repair it, all from a phone browser. |
 | `app.py` | Local web server. Loopback only; serves one page and one API route. |
 | `index.html` | The reading view. |
 | `source.py` | Chooses the source: the website, or the email if the website fails. |
@@ -235,7 +210,6 @@ All entry points share one cache.
 | `translate.py` | Claude / OpenAI / Google backends, the translation brief, language codes. |
 | `test_markers.py` | Checks the block-marker round trip. `python test_markers.py`. |
 | `test_web.py` | Checks the website reader and the fallback, offline. `python test_web.py`. |
-| `test_delivery.py` | Checks delivery to several groups: languages, records, retries. `python test_delivery.py`. |
 | `store.py` | Where translations live, and the fingerprinted cache. |
 | `deliver.py` | Cross-platform clipboard (Win32 API / pbcopy / xclip). |
 | `install.sh`, `install.ps1` | Installers. |
@@ -296,18 +270,15 @@ stray triple asterisks, and the book credit present on every one.
 
 ## Privacy
 
-- Your App Password lives in `.env`, gitignored, and is sent only to Gmail.
-- The mailbox is opened **read-only**. The one exception is the delivery marker,
-  which is filed into a label of your own mailbox when email delivery is off.
+- The morning delivery's keys (Claude, the Telegram bot) and the group chat
+  ids are secrets on the Cloudflare Worker. Its logs are private to the
+  Cloudflare account, and never contain a chat id or the devotional.
+- For the local tools, an App Password lives in `.env`, gitignored, and is
+  sent only to Gmail. The mailbox is opened **read-only**.
 - The web server binds to `127.0.0.1` — unreachable from your network — and
   whitelists exactly two routes, so `.env` cannot be served.
 - Devotional text is sent to whichever translator you configure — Anthropic,
   OpenAI, or Google — unless you select English, which sends nothing anywhere.
-- Actions logs are public on this repository, so everything the job reads
-  from GitHub that identifies anyone — the Gmail address and password, the
-  model key, the bot token and the Telegram chat ids — is a secret, which the
-  logs mask as `***`. Email recipients are masked too, and a scheduled run
-  never prints the devotional.
 - Fetched devotionals and translations are gitignored, and the tests use
   made-up text; this repository contains code only and redistributes none of
   the devotional content.
