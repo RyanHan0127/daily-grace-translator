@@ -659,43 +659,9 @@ export function App({ boot }) {
               )}
             </span>
           </div>
-        </section>
 
-        {/* MIDDLE: Unified 4-Row Oak Bible Library Bookcase (Top 2 = OT, Bottom 2 = NT) */}
-        <section className="card bookcase-card" aria-label="Complete Bible library bookcase">
-          <div className="section-head">
-            <h2 className="section-title">The Bible Bookcase</h2>
-            <span className="bookcase-legend">
-              Click any volume to move it onto your Reading Bookshelf
-            </span>
-          </div>
+          <div className="shelf-controls-divider" />
 
-          <div className="grand-bookcase">
-            {/* Old Testament (Rows 1 & 2) */}
-            <div className="testament-banner">
-              <span className="testament-title">Old Testament</span>
-              <span className="testament-count" id="ot-count">
-                {otRemaining} of 39 on shelf
-              </span>
-            </div>
-            <div id="ot-shelves">{otRows.map(renderLibraryRow)}</div>
-
-            {/* Carved Oak Testament Divider */}
-            <div className="testament-divider" aria-hidden="true" />
-
-            {/* New Testament (Rows 3 & 4) */}
-            <div className="testament-banner">
-              <span className="testament-title">New Testament</span>
-              <span className="testament-count" id="nt-count">
-                {ntRemaining} of 27 on shelf
-              </span>
-            </div>
-            <div id="nt-shelves">{ntRows.map(renderLibraryRow)}</div>
-          </div>
-        </section>
-
-        {/* BOTTOM: Translation & Submit Controls */}
-        <section className="card" aria-label="Version and submit">
           <form id="bible-form" onSubmit={handleSave}>
             <div className="controls-grid">
               <div className="field">
@@ -803,6 +769,39 @@ export function App({ boot }) {
               )}
             </div>
           )}
+        </section>
+
+        {/* BOTTOM: Unified 4-Row Oak Bible Library Bookcase (Top 2 = OT, Bottom 2 = NT) */}
+        <section className="card bookcase-card" aria-label="Complete Bible library bookcase">
+          <div className="section-head">
+            <h2 className="section-title">The Bible Bookcase</h2>
+            <span className="bookcase-legend">
+              Click any volume to move it onto your Reading Bookshelf
+            </span>
+          </div>
+
+          <div className="grand-bookcase">
+            {/* Old Testament (Rows 1 & 2) */}
+            <div className="testament-banner">
+              <span className="testament-title">Old Testament</span>
+              <span className="testament-count" id="ot-count">
+                {otRemaining} of 39 on shelf
+              </span>
+            </div>
+            <div id="ot-shelves">{otRows.map(renderLibraryRow)}</div>
+
+            {/* Carved Oak Testament Divider */}
+            <div className="testament-divider" aria-hidden="true" />
+
+            {/* New Testament (Rows 3 & 4) */}
+            <div className="testament-banner">
+              <span className="testament-title">New Testament</span>
+              <span className="testament-count" id="nt-count">
+                {ntRemaining} of 27 on shelf
+              </span>
+            </div>
+            <div id="nt-shelves">{ntRows.map(renderLibraryRow)}</div>
+          </div>
         </section>
       </div>
 

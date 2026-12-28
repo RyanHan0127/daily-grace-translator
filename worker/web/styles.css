@@ -756,7 +756,12 @@ h1 {
   will-change: transform, opacity;
 }
 
-/* Controls & Submit Card */
+/* Controls & Submit Form (integrated directly under the Reading Bookshelf) */
+.shelf-controls-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 14px 0;
+}
 .controls-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
