@@ -53,6 +53,11 @@ crons = ["0 0,10,11,22,23 * * *", "30 10,11,12,21,22 * * *"]
 binding = "STATE"
 id = "38a965067eba4fd0ba714c043122ba29"
 
+# Vite-built React + Motion 3D library assets for /bible (/bible-app/*).
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
 [observability]
 enabled = true
 

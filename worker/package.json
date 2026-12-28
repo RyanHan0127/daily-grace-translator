@@ -3,10 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:ui": "vite build",
     "test": "node test/worker.test.mjs",
     "equivalence": "node test/equivalence.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
   }
 }

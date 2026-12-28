@@ -7,6 +7,29 @@
 export const DEFAULT_VERSION = "NLT";
 
 /**
+ * Traditional Protestant Bible literary divisions arranged onto a 4-row
+ * library bookcase:
+ *   Rows 1–2: Old Testament (Law, History, Poetry & Wisdom / Major & Minor Prophets)
+ *   Rows 3–4: New Testament (Gospels, Church History, Pauline Epistles / General Epistles, Prophecy)
+ */
+export const BIBLE_SECTIONS = [
+  { id: "law", label: "The Law", testament: "OT", row: 1, startId: 1, endId: 5 },
+  { id: "history", label: "History", testament: "OT", row: 1, startId: 6, endId: 17 },
+  { id: "wisdom", label: "Poetry & Wisdom", testament: "OT", row: 1, startId: 18, endId: 22 },
+  { id: "major", label: "Major Prophets", testament: "OT", row: 2, startId: 23, endId: 27 },
+  { id: "minor", label: "Minor Prophets", testament: "OT", row: 2, startId: 28, endId: 39 },
+  { id: "gospels", label: "The Gospels", testament: "NT", row: 3, startId: 40, endId: 43 },
+  { id: "church_history", label: "Church History", testament: "NT", row: 3, startId: 44, endId: 44 },
+  { id: "paul", label: "Pauline Epistles", testament: "NT", row: 3, startId: 45, endId: 57 },
+  { id: "general", label: "General Epistles", testament: "NT", row: 4, startId: 58, endId: 65 },
+  { id: "prophecy", label: "Prophecy", testament: "NT", row: 4, startId: 66, endId: 66 },
+];
+
+export function sectionForBookId(id) {
+  return BIBLE_SECTIONS.find((s) => id >= s.startId && id <= s.endId)?.id || "law";
+}
+
+/**
  * Each entry's 1-based `id` matches the canonical book number expected by
  * bolls.life (`1` = Genesis ... `66` = Revelation), and `code` is the standard
  * USFM book code used in bible.com URLs (`EXO`, `LUK`, ...).

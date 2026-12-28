@@ -67,13 +67,16 @@ There are two halves:
 - **Isolated to one chat.** Posts only to the single `BIBLE_CHAT_ID` secret —
   completely separate from `TELEGRAM_CHAT_ID`, so family devotional groups
   never receive Bible chapters.
-- **Custom book queue & version picker (`/bible`).** Hosted directly on the
-  Worker with two independently scrollable Old Testament and New Testament
-  columns, a horizontally scrollable queue rail, fly-in/fly-out animations as
-  books move between columns and queue, removal with undo, and a translation
-  selector (default **NLT**, plus ESV, NKJV, KJV, NASB, CSB, AMP, MSG, BSB,
-  NET, LSB). New picks append to the back of the queue on submit; writes and
-  dry-run previews require `RUN_KEY`.
+- **3D Bible Library & queue picker (`/bible`).** Built with React and Motion
+  and served from the Worker's static assets (`/bible-app/*`): an Ivory & Oak
+  Reading Bookshelf above a fixed-width 4-row oak Bible bookcase (top 2 rows
+  Old Testament, bottom 2 rows New Testament) grouped into all 10 canonical
+  biblical divisions (Law, History, Poetry & Wisdom, Major/Minor Prophets,
+  Gospels, Church History, Pauline/General Epistles, Prophecy). Books are sized
+  proportionally by chapter count, leave empty slots behind when moved onto the
+  Reading Bookshelf, and can be clicked right back off the shelf. Supports 11
+  translations (default **NLT**, plus ESV, NKJV, KJV, NASB, CSB, AMP, MSG, BSB,
+  NET, LSB); writes and dry-run previews require `RUN_KEY`.
 - **Full chapter text + `bible.com` link.** Fetches clean chapter JSON via the
   free `bolls.life` API (since `bible.com` returns HTTP 403 to non-browser
   fetches), formats verses into readable stanzas (auto-splitting long chapters

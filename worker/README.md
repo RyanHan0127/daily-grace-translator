@@ -28,7 +28,8 @@ account.
 | `src/bible-books.js` | Canonical 66-book Bible metadata (USFM codes, chapter counts) and version catalog. |
 | `src/bible.js` | Fetches a Bible chapter via `bolls.life`, cleans markup, formats for Telegram with a `bible.com` link. |
 | `src/bible-pipeline.js` | KV queue/chapter/reaction-gate state (`bible:*`), webhook reaction tracking, and idempotent daily delivery to `BIBLE_CHAT_ID` only. |
-| `src/bible-ui.js` | The `/bible` web page: horizontal queue rail, 2-column scrollable OT/NT picker with fly-in/fly-out animations, version selector, preview, override, and webhook setup. |
+| `src/bible-ui.js` | Serves the `/bible` HTML shell (bootstrapping live KV state + static assets) and handles authenticated `POST /bible` actions (`save`, `preview`, `mark_read`, `setup_webhook`). |
+| `web/` | React + Motion source for the 3D Ivory & Oak Bible Library (`/bible`), built with Vite into `public/bible-app/` (`npm run build:ui`). |
 | `test/worker.test.mjs` | Offline tests: everything outside the Worker is faked, including Anthropic, `bolls.life`, and Telegram. |
 | `test/equivalence.mjs` | Checks the site reader against the Python one on saved real pages (kept out of the repo). |
 
@@ -70,15 +71,16 @@ devotional is ever written to the log.
 `https://daily-grace-cron.dailygrace.workers.dev` reports configuration and
 the last run (for both Daily Grace and Bible reading), and triggers nothing.
 
-`/bible` manages the daily 5:30 PM Eastern Bible reading queue and translation
-version (default `NLT`). Click books in the Old Testament or New Testament
-columns in the order you want to read them, select a Bible version, and enter
-`RUN_KEY` to append them to the back of the queue (or click **Preview Next
-Chapter** for a dry run without posting). Once a chapter is sent, the Worker
-waits quietly for both readers (`BIBLE_REQUIRED_READERS`, default 2) to react
-with any emoji via `/telegram-webhook` before sending the next chapter the
-following day (with a manual **Mark as Read** override and **Setup Reaction
-Webhook** button on `/bible`).
+`/bible` hosts the React + Motion 3D Ivory & Oak Bible Library: a Reading
+Bookshelf above a 4-row fixed-width oak bookcase divided into all 10 canonical
+Bible sections (top 2 rows Old Testament, bottom 2 rows New Testament). Click
+any book to fly it onto the Reading Bookshelf (leaving its empty slot behind),
+click any queued book to return it, select a Bible version (default `NLT`), and
+enter `RUN_KEY` to save (or click **Preview Next Chapter** for a dry run). Once
+a chapter is sent, the Worker waits quietly for both readers
+(`BIBLE_REQUIRED_READERS`, default 2) to react with any emoji via
+`/telegram-webhook` before sending the next chapter the following day (with a
+manual **Mark as Read** override and **Setup Reaction Webhook** button).
 
 `/run` is a form, behind `RUN_KEY`: **Test** runs the whole job without
 posting and shows each group's message (and checks the bot can reach each
@@ -94,6 +96,7 @@ Workers** template (Account resources: your account; no zone policy needed).
 ```bash
 cd worker
 npm install
+npm run build:ui                          # rebuild React + Motion 3D UI into public/bible-app/
 npm test                                  # 129 offline checks
 CLOUDFLARE_API_TOKEN=... npx wrangler@4.40.0 deploy
 ```
