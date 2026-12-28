@@ -172,22 +172,57 @@ export function messagesFor(text, title) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Post to one chat. Returns how many messages were sent. */
-export async function post(token, chat, text, title, { pause = sleep } = {}) {
+/**
+ * Post to one chat and return { count, messageIds } so callers can track
+ * reactions on every part of a split message.
+ */
+export async function postWithIds(token, chat, text, title, { pause = sleep } = {}) {
   if (!token) throw new TelegramError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
   const messages = messagesFor(text, title);
+  const messageIds = [];
   for (let i = 0; i < messages.length; i++) {
     const payload = {
       chat_id: chat, text: messages[i], parse_mode: "HTML", disable_web_page_preview: true,
     };
     // One retry: a half-posted devotional in a family group is worse than a late one.
+    let result;
     try {
-      await call("sendMessage", token, payload);
+      result = await call("sendMessage", token, payload);
     } catch {
       await pause(3000);
-      await call("sendMessage", token, payload);
+      result = await call("sendMessage", token, payload);
     }
+    if (result && Number.isInteger(result.message_id)) messageIds.push(result.message_id);
     if (i + 1 < messages.length) await pause(1000);
   }
-  return messages.length;
+  return { count: messages.length, messageIds };
+}
+
+/** Post to one chat. Returns how many messages were sent. */
+export async function post(token, chat, text, title, opts) {
+  const { count } = await postWithIds(token, chat, text, title, opts);
+  return count;
+}
+
+/**
+ * Register a Telegram webhook subscribed ONLY to `message_reaction` updates,
+ * authenticated with Telegram's X-Telegram-Bot-Api-Secret-Token header.
+ */
+export async function setWebhook(token, url, secretToken) {
+  if (!token) throw new TelegramError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
+  if (!secretToken) throw new TelegramError("TELEGRAM_WEBHOOK_SECRET is not set on the Worker.");
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(secretToken)) {
+    throw new TelegramError("TELEGRAM_WEBHOOK_SECRET may only contain letters, digits, '_' and '-' (1–256 chars).");
+  }
+  return call("setWebhook", token, {
+    url,
+    secret_token: secretToken,
+    allowed_updates: ["message_reaction"],
+  });
+}
+
+/** Inspect the bot's current webhook registration without exposing the token. */
+export async function getWebhookInfo(token) {
+  if (!token) throw new TelegramError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
+  return call("getWebhookInfo", token, {});
 }

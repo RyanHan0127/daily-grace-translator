@@ -9,7 +9,9 @@ compatibility_date = "2026-09-01"
 #   ANTHROPIC_API_KEY   for translation
 #   TELEGRAM_BOT_TOKEN  the bot that posts
 #   TELEGRAM_CHAT_ID    JSON, chat ids grouped by language (see docs/telegram.md)
-#   RUN_KEY             optional; turns on the /run form for manual runs
+#   BIBLE_CHAT_ID            optional; single chat id for daily Bible reading ("Under Father's Wings As One")
+#   TELEGRAM_WEBHOOK_SECRET  optional; random A-Za-z0-9_- token authenticating /telegram-webhook
+#   RUN_KEY                  optional; turns on /run and saving on /bible
 [vars]
 # Groups with no language of their own get this one.
 TARGET_LANGUAGE = "Russian"
@@ -21,27 +23,30 @@ CLAUDE_EFFORT = "medium"
 # failed; they cost one storage read per group when the day is already done.
 TIME_ZONE = "America/New_York"
 LOCAL_SLOTS = "06:00,06:30,07:30"
+BIBLE_LOCAL_SLOTS = "17:30,18:00,19:00"
+BIBLE_REQUIRED_READERS = "2"
 
 # Cloudflare's cron is UTC-only, and the slots above move against UTC twice a
 # year. So these are both seasons' UTC times together, and src/index.js
 # dispatches only on the ones that land on a slot in TIME_ZONE:
 #
-#   UTC     winter (EST, UTC-5)   summer (EDT, UTC-4)
-#   10:00   05:00  skip           06:00  deliver
-#   10:30   05:30  skip           06:30  retry
-#   11:00   06:00  deliver        07:00  skip
-#   11:30   06:30  retry          07:30  retry
-#   12:30   07:30  retry          08:30  skip
+#   UTC     winter (EST, UTC-5)    summer (EDT, UTC-4)
+#   00:00   19:00  bible retry     20:00  skip
+#   10:00   05:00  skip            06:00  devotional deliver
+#   10:30   05:30  skip            06:30  devotional retry
+#   11:00   06:00  devotional      07:00  skip
+#   11:30   06:30  devo retry      07:30  devo retry
+#   12:30   07:30  devo retry      08:30  skip
+#   21:30   16:30  skip            17:30  bible deliver
+#   22:00   17:00  skip            18:00  bible retry
+#   22:30   17:30  bible deliver   18:30  skip
+#   23:00   18:00  bible retry     19:00  bible retry
 #
-# No edit is needed when the clocks change. To move the delivery, change
-# LOCAL_SLOTS and make sure every slot, in both seasons, has a cron here.
-#
-# History: these used to chase the newsletter email, firing at 09:55 UTC
-# (about 04:55 Eastern) because it was received between 09:35 and 09:46 UTC.
-# The devotional now comes from the website, and is posted at a fixed hour
-# the family chose rather than as early as it exists.
+# No edit is needed when the clocks change. To move a delivery, change
+# LOCAL_SLOTS / BIBLE_LOCAL_SLOTS and make sure every slot, in both seasons,
+# has a cron here.
 [triggers]
-crons = ["0 10,11 * * *", "30 10,11,12 * * *"]
+crons = ["0 0,10,11,22,23 * * *", "30 10,11,12,21,22 * * *"]
 
 # Delivery records and cached translations (see src/pipeline.js).
 [[kv_namespaces]]
@@ -49,4 +54,7 @@ binding = "STATE"
 id = "38a965067eba4fd0ba714c043122ba29"
 
 [observability]
+enabled = true
+
+[observability.traces]
 enabled = true

@@ -10,7 +10,17 @@ import * as text from "../src/text.js";
 import { parseListing, parsePost, assemble, parseDate } from "../src/site.js";
 import { markBlocks, unmarkBlocks, stripMarkers, translate, normalizeLang } from "../src/translate.js";
 import { parseChats, render, split, messagesFor, post } from "../src/telegram.js";
-import { runDaily } from "../src/pipeline.js";
+import { runDaily, dateIn } from "../src/pipeline.js";
+import { BIBLE_BOOKS, BIBLE_VERSIONS, bookByCode, versionByCode, bibleComUrl } from "../src/bible-books.js";
+import { cleanVerseText, formatChapter, fetchChapter } from "../src/bible.js";
+import {
+  emptyBibleState,
+  applyBibleUpdate,
+  advanceAfterDelivery,
+  getBibleState,
+  saveBibleState,
+  runBible,
+} from "../src/bible-pipeline.js";
 import worker, { localTime } from "../src/index.js";
 
 let ok = 0, fails = 0;
@@ -300,8 +310,17 @@ check("New York time across daylight saving",
   ["06:00", "06:00", "06:00"]);
 
 // The whole Worker, with only the network faked: site pages, the real
-// Anthropic SDK talking to a fake API, Telegram and GitHub.
-const LIVE_LISTING = card("a-tree-by-the-water", "Dec 10, 2026", "A Tree by the Water");
+// Anthropic SDK talking to a fake API, bolls.life, and Telegram.
+const TODAY_ISO = dateIn(Date.now(), "America/New_York");
+const [TY, TM, TD] = TODAY_ISO.split("-").map(Number);
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const TODAY_LABEL = `${MONTH_NAMES[TM - 1]} ${String(TD).padStart(2, "0")}, ${TY}`;
+const LIVE_LISTING = card("a-tree-by-the-water", TODAY_LABEL, "A Tree by the Water");
+const BIBLE_CHAT = "-1009998887777";
+const FAKE_EXO_VERSES = [
+  { pk: 1, verse: 1, text: "These are the names of the sons of Israel who moved to Egypt with their father:" },
+  { pk: 2, verse: 2, text: "Reuben, Simeon, Levi, Judah," },
+];
 const network = [];
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === "string" ? input : input.url;
@@ -309,6 +328,9 @@ globalThis.fetch = async (input, init = {}) => {
   network.push({ url, headers: init.headers instanceof Headers ? Object.fromEntries(init.headers) : init.headers, body });
   if (url.endsWith("/blog/daily-grace-inspirations")) return new Response(`<html><body>${LIVE_LISTING}</body></html>`);
   if (url.includes("/blog/daily-grace-inspirations/")) return new Response(postHtml(BODY));
+  if (url.startsWith("https://bolls.life/get-chapter/")) {
+    return new Response(JSON.stringify(FAKE_EXO_VERSES), { headers: { "content-type": "application/json" } });
+  }
   if (url.startsWith("https://api.anthropic.com")) {
     const req = JSON.parse(body);
     const n = (req.messages[0].content.match(/^\[\[\d+\]\]$/gm) || []).length;
@@ -317,7 +339,18 @@ globalThis.fetch = async (input, init = {}) => {
       content: [{ type: "text", text: reply }], stop_reason: "end_turn", stop_details: null,
       usage: { input_tokens: 10, output_tokens: 10 } }), { headers: { "content-type": "application/json" } });
   }
-  if (url.startsWith("https://api.telegram.org")) return new Response(JSON.stringify({ ok: true, result: {} }));
+  if (url.startsWith("https://api.telegram.org")) {
+    if (url.endsWith("/sendMessage")) {
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 500 + network.length } }));
+    }
+    if (url.endsWith("/getWebhookInfo")) {
+      return new Response(JSON.stringify({
+        ok: true,
+        result: { url: "https://x/telegram-webhook", allowed_updates: ["message_reaction"] },
+      }));
+    }
+    return new Response(JSON.stringify({ ok: true, result: { type: "supergroup" } }));
+  }
   throw new Error(`unexpected fetch ${url}`);
 };
 const consoleLog = console.log, consoleErr = console.error;
@@ -349,7 +382,7 @@ capture(); network.length = 0;
 await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T11:30:00Z") }, we);
 release();
 check("06:30 retry after a full delivery: answered from storage, website not loaded",
-  [network.length, out.some((l) => l.startsWith("already delivered: nothing to do (2026-12-10"))], [0, true]);
+  [network.length, out.some((l) => l.startsWith(`already delivered: nothing to do (${TODAY_ISO}`))], [0, true]);
 
 const statusText = await (await worker.fetch(new Request("https://x/"), wenv())).text();
 check("status page: groups by language, no ids, no secrets",
@@ -368,6 +401,294 @@ check("/run test previews both groups, checks them, and posts nothing",
 network.length = 0;
 await worker.fetch(form({ key: "k", action: "deliver" }), wenv({ RUN_KEY: "k" }));
 check("/run deliver posts to both groups", network.filter((n) => n.url.endsWith("/sendMessage")).length, 2);
+
+// ---------------------------------------------------------------------------
+console.log("bible: books & formatter");
+const ot = BIBLE_BOOKS.filter((b) => b.testament === "OT");
+const nt = BIBLE_BOOKS.filter((b) => b.testament === "NT");
+check("canonical 66 books (39 OT, 27 NT) and 1,189 chapters",
+  [BIBLE_BOOKS.length, ot.length, nt.length,
+    ot.reduce((s, b) => s + b.chapters, 0), nt.reduce((s, b) => s + b.chapters, 0)],
+  [66, 39, 27, 929, 260]);
+check("book & version lookup and bible.com URL",
+  [bookByCode("exo").name, bookByCode("EXO").id, versionByCode("nlt").bibleComId, bibleComUrl("EXO", 1, "NLT")],
+  ["Exodus", 2, 116, "https://www.bible.com/bible/116/EXO.1.NLT"]);
+check("cleanVerseText strips Strong's numbers & footnotes and keeps emphasis",
+  cleanVerseText("In the beginning<S>7225</S> God<sup>1</sup> <i>really</i> created<S>1254</S>."),
+  "In the beginning God *really* created.");
+check("cleanVerseText handles inline headings with <br/>",
+  cleanVerseText("<b>Israel Multiplies</b><br/>Now these <i>are</i> the names."),
+  "**Israel Multiplies**\nNow these *are* the names.");
+const formatted = formatChapter(bookByCode("EXO"), 1, versionByCode("NLT"), FAKE_EXO_VERSES);
+check("formatChapter includes title, verses, and bible.com link",
+  [formatted.title, formatted.text.includes("**1** These are the names"),
+    formatted.text.includes("https://www.bible.com/bible/116/EXO.1.NLT")],
+  ["Daily Bible Reading — Exodus 1 (NLT)", true, true]);
+await rejects("fetchChapter refuses out-of-range chapter", () => fetchChapter("EXO", 41, "NLT"), "Invalid chapter");
+await rejects("fetchChapter refuses unknown version", () => fetchChapter("EXO", 1, "NOPE"), "Unsupported Bible version");
+
+// ---------------------------------------------------------------------------
+console.log("bible: queue & pipeline");
+let st = emptyBibleState();
+check("starts empty with NLT default", [st.version, st.current, st.queue, st.hasStarted], ["NLT", null, [], false]);
+st = applyBibleUpdate(st, { version: "NLT", appendBooks: ["EXO", "LUK"] });
+check("first submit promotes Exodus 1 to current and queues Luke",
+  [st.current, st.queue, st.hasStarted], [{ book: "EXO", chapter: 1 }, ["LUK"], true]);
+st = applyBibleUpdate(st, { version: "ESV", appendBooks: ["ROM", "PSA"] });
+check("second submit appends to BACK of queue and updates version",
+  [st.version, st.current, st.queue], ["ESV", { book: "EXO", chapter: 1 }, ["LUK", "ROM", "PSA"]]);
+st = applyBibleUpdate(st, { removeQueueIndices: [1] });
+check("removing a queued index removes only that book", st.queue, ["LUK", "PSA"]);
+const removedCurrent = applyBibleUpdate(st, { removeCurrent: true });
+check("removing current book promotes next queued book at ch 1",
+  [removedCurrent.current, removedCurrent.queue], [{ book: "LUK", chapter: 1 }, ["PSA"]]);
+const clearedAll = applyBibleUpdate({ version: "NLT", current: { book: "EXO", chapter: 1 }, queue: [], hasStarted: true },
+  { removeCurrent: true });
+check("removing the only book resets cleanly without triggering finished reminder",
+  [clearedAll.current, clearedAll.queue, clearedAll.hasStarted], [null, [], false]);
+st = advanceAfterDelivery(st);
+check("advancing mid-book increments chapter", [st.current, st.queue], [{ book: "EXO", chapter: 2 }, ["LUK", "PSA"]]);
+st = advanceAfterDelivery({ ...st, current: { book: "EXO", chapter: 40 } });
+check("finishing last chapter of book promotes next queued book at ch 1",
+  [st.current, st.queue], [{ book: "LUK", chapter: 1 }, ["PSA"]]);
+st = advanceAfterDelivery({ ...st, current: { book: "PSA", chapter: 150 }, queue: [] });
+check("finishing final queued book leaves current null", [st.current, st.queue], [null, []]);
+
+// Live pipeline & schedule isolation
+const bStore = kv();
+const bEnv = wenv({ STATE: bStore, BIBLE_CHAT_ID: BIBLE_CHAT, RUN_KEY: "k", BIBLE_LOCAL_SLOTS: "17:30,18:00,19:00" });
+
+// 1. Empty initial state at 17:30 does nothing (no posts, no fetches).
+capture(); network.length = 0;
+await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T22:30:00Z") }, bEnv);
+release();
+check("17:30 ET with empty initial state posts nothing", network.length, 0);
+
+// 2. /bible GET renders 2-column OT/NT picker & horizontal queue rail
+const bibleGet = await worker.fetch(new Request("https://x/bible"), bEnv);
+const bibleHtml = await bibleGet.text();
+check("/bible GET renders OT, NT, and horizontal queue track",
+  [bibleGet.status, bibleHtml.includes("Old Testament"), bibleHtml.includes("New Testament"),
+    bibleHtml.includes('id="queue-track"'), bibleHtml.includes(BIBLE_CHAT)],
+  [200, true, true, true, false]);
+
+// 3. /bible POST enforces RUN_KEY
+const bibleForm = (fields) => new Request("https://x/bible", {
+  method: "POST",
+  headers: { Accept: "application/json" },
+  body: new URLSearchParams(fields),
+});
+check("/bible POST rejects wrong key", (await worker.fetch(bibleForm({ key: "bad", version: "NLT", books: "EXO" }), bEnv)).status, 403);
+check("/bible POST returns 404 without RUN_KEY", (await worker.fetch(bibleForm({ key: "k", version: "NLT", books: "EXO" }), wenv({ STATE: bStore }))).status, 404);
+
+// 4. /bible POST saves Exodus -> Luke and NLT, then appends Romans to back
+const save1Res = await worker.fetch(bibleForm({ key: "k", version: "NLT", books: "EXO,LUK" }), bEnv);
+const save1 = await save1Res.json();
+check("/bible POST saves initial ordered selection",
+  [save1Res.status, save1.state.version, save1.state.current, save1.state.queue],
+  [200, "NLT", { book: "EXO", chapter: 1 }, ["LUK"]]);
+
+const save2 = await (await worker.fetch(bibleForm({ key: "k", version: "NLT", books: "ROM" }), bEnv)).json();
+check("/bible POST appends subsequent selection to back of queue",
+  [save2.state.current, save2.state.queue],
+  [{ book: "EXO", chapter: 1 }, ["LUK", "ROM"]]);
+
+// 4b. /bible POST can remove saved queued books and/or current book
+const rmEnv = wenv({ STATE: kv(), BIBLE_CHAT_ID: BIBLE_CHAT, RUN_KEY: "k" });
+await worker.fetch(bibleForm({ key: "k", version: "NLT", books: "EXO,LUK,ROM" }), rmEnv);
+const rmRes = await (await worker.fetch(bibleForm({ key: "k", version: "NLT", removeCurrent: "1", removeIndices: "0" }), rmEnv)).json();
+check("/bible POST removes active and queued books and promotes remaining book",
+  [rmRes.ok, rmRes.state.current, rmRes.state.queue],
+  [true, { book: "ROM", chapter: 1 }, []]);
+
+// 5. /bible preview does not post and does not advance chapter
+network.length = 0;
+const prevRes = await (await worker.fetch(bibleForm({ key: "k", action: "preview" }), bEnv)).json();
+const stateAfterPreview = await getBibleState(bEnv);
+check("/bible preview returns Exodus 1 preview without posting or advancing",
+  [prevRes.ok, prevRes.previews[0].label, stateAfterPreview.current.chapter,
+    network.some((n) => n.url.endsWith("/sendMessage"))],
+  [true, "Exodus 1 (NLT)", 1, false]);
+
+// 6. 17:30 ET winter (22:30 UTC) posts ONLY to BIBLE_CHAT_ID (never TELEGRAM_CHAT_ID) and advances to ch 2
+capture(); network.length = 0;
+await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T22:30:00Z") }, bEnv);
+release();
+const bibleSends = network.filter((n) => n.url.endsWith("/sendMessage")).map((n) => JSON.parse(n.body));
+const stateAfterSend = await getBibleState(bEnv);
+check("17:30 ET posts ONLY to BIBLE_CHAT_ID and advances Exodus to ch 2",
+  [bibleSends.map((m) => m.chat_id), bibleSends[0].text.includes("Exodus 1 (NLT)"),
+    bibleSends[0].text.includes("https://www.bible.com/bible/116/EXO.1.NLT"),
+    network.some((n) => n.url.includes("josephprince.org")), stateAfterSend.current],
+  [[BIBLE_CHAT], true, true, false, { book: "EXO", chapter: 2 }]);
+
+// 7. 18:00 ET retry (23:00 UTC) skips because today was already delivered
+capture(); network.length = 0;
+await worker.scheduled({ scheduledTime: Date.parse("2026-12-10T23:00:00Z") }, bEnv);
+release();
+check("18:00 ET retry after delivery skips with zero network calls and does not double-advance",
+  [network.length, (await getBibleState(bEnv)).current],
+  [0, { book: "EXO", chapter: 2 }]);
+
+// 8. Summer EDT 17:30 (21:30 UTC) matches Bible slot
+check("17:30 ET in winter and summer UTC slots",
+  [localTime(Date.parse("2026-12-10T22:30:00Z"), "America/New_York"),
+    localTime(Date.parse("2027-07-01T21:30:00Z"), "America/New_York")],
+  ["17:30", "17:30"]);
+
+// 9. Status page shows Bible status without leaking BIBLE_CHAT_ID
+const bStatus = await (await worker.fetch(new Request("https://x/"), bEnv)).text();
+check("status page reports Bible status without leaking chat id",
+  [bStatus.includes("bible chat : configured"), bStatus.includes("bible next : Exodus 2 (NLT)"),
+    bStatus.includes("bible queue: Luke -> Romans"), bStatus.includes(BIBLE_CHAT)],
+  [true, true, true, false]);
+
+// 10. Exhausted queue sends one-time reminder only once
+const emptyKv = kv();
+const emptyEnv = wenv({ STATE: emptyKv, BIBLE_CHAT_ID: BIBLE_CHAT });
+await saveBibleState(emptyEnv, { version: "NLT", current: null, queue: [], hasStarted: true, emptyNotified: false });
+network.length = 0;
+const r1 = await runBible(emptyEnv, { log: () => {}, baseUrl: "https://example.workers.dev" });
+const r2 = await runBible(emptyEnv, { log: () => {}, baseUrl: "https://example.workers.dev" });
+check("finished queue sends reminder once then stays quiet",
+  [r1.delivered, r2.delivered, network.filter((n) => n.url.endsWith("/sendMessage")).length],
+  [true, false, 1]);
+
+// ---------------------------------------------------------------------------
+console.log("bible: reaction gate & webhook");
+const rxKv = kv();
+const rxEnv = wenv({
+  STATE: rxKv,
+  BIBLE_CHAT_ID: BIBLE_CHAT,
+  RUN_KEY: "k",
+  TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+  BIBLE_REQUIRED_READERS: "2",
+});
+await saveBibleState(rxEnv, { version: "NLT", current: { book: "EXO", chapter: 2 }, queue: ["LEV"], hasStarted: true });
+
+// Day 1: sends Exodus 2 and creates awaiting gate with returned message_id
+network.length = 0;
+const day1 = await runBible(rxEnv, { log: () => {}, deps: { now: () => Date.parse("2026-12-28T22:30:00Z") } });
+const day1State = await getBibleState(rxEnv);
+const sentMsgId = day1.messageIds[0];
+check("Day 1 posts Exodus 2, captures message_id, and starts awaiting 0/2",
+  [day1.delivered, Number.isInteger(sentMsgId), day1State.current, day1State.awaiting.completed, day1State.awaiting.messageIds],
+  [true, true, { book: "EXO", chapter: 3 }, false, [sentMsgId]]);
+
+// Webhook rejects missing/wrong secret
+const whReq = (payload, secret = "wh_secret_123") => new Request("https://x/telegram-webhook", {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
+  body: JSON.stringify(payload),
+});
+check("webhook rejects wrong secret token",
+  (await worker.fetch(whReq({ message_reaction: {} }, "wrong"), rxEnv)).status, 403);
+check("webhook returns 404 when secret not configured",
+  (await worker.fetch(whReq({ message_reaction: {} }), wenv({ STATE: rxKv }))).status, 404);
+
+// Reaction from another chat (e.g. Alina's family chat) is ignored
+const otherChatRes = await (await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(MAIN) },
+    message_id: sentMsgId,
+    user: { id: 111, is_bot: false },
+    old_reaction: [],
+    new_reaction: [{ type: "emoji", emoji: "👍" }],
+  },
+}), rxEnv)).json();
+check("webhook ignores reactions from other chats", otherChatRes.handled, false);
+
+// Partner 1 reacts 👍, then changes to ❤️ -> still 1/2
+await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(BIBLE_CHAT) },
+    message_id: sentMsgId,
+    user: { id: 1001, is_bot: false },
+    old_reaction: [],
+    new_reaction: [{ type: "emoji", emoji: "👍" }],
+  },
+}), rxEnv);
+await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(BIBLE_CHAT) },
+    message_id: sentMsgId,
+    user: { id: 1001, is_bot: false },
+    old_reaction: [{ type: "emoji", emoji: "👍" }],
+    new_reaction: [{ type: "emoji", emoji: "❤️" }],
+  },
+}), rxEnv);
+
+// Day 2 with only 1/2 reacted: stays completely quiet and holds Exodus 3
+network.length = 0;
+const day2Hold = await runBible(rxEnv, { log: () => {}, deps: { now: () => Date.parse("2026-12-29T22:30:00Z") } });
+check("Day 2 with 1/2 reacted stays completely quiet and does not send",
+  [day2Hold.status, day2Hold.delivered, day2Hold.reacted, network.length],
+  ["waiting_reactions", false, 1, 0]);
+
+// Partner 2 reacts 🙏 -> 2/2 complete, then un-reacts -> back to 1/2, then reacts again -> 2/2 complete
+await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(BIBLE_CHAT) },
+    message_id: sentMsgId,
+    user: { id: 2002, is_bot: false },
+    old_reaction: [],
+    new_reaction: [{ type: "emoji", emoji: "🙏" }],
+  },
+}), rxEnv);
+check("2 distinct readers mark awaiting complete", (await getBibleState(rxEnv)).awaiting.completed, true);
+
+await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(BIBLE_CHAT) },
+    message_id: sentMsgId,
+    user: { id: 2002, is_bot: false },
+    old_reaction: [{ type: "emoji", emoji: "🙏" }],
+    new_reaction: [],
+  },
+}), rxEnv);
+check("un-reacting reverts awaiting back to incomplete", (await getBibleState(rxEnv)).awaiting.completed, false);
+
+await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(BIBLE_CHAT) },
+    message_id: sentMsgId,
+    user: { id: 2002, is_bot: false },
+    old_reaction: [],
+    new_reaction: [{ type: "emoji", emoji: "🔥" }],
+  },
+}), rxEnv);
+
+// Day 3 after both reacted: sends Exodus 3 and starts fresh awaiting for Exodus 3
+network.length = 0;
+const day3 = await runBible(rxEnv, { log: () => {}, deps: { now: () => Date.parse("2026-12-30T22:30:00Z") } });
+const day3State = await getBibleState(rxEnv);
+check("Day 3 after 2/2 reacted sends Exodus 3 and resets awaiting for Exodus 3",
+  [day3.delivered, day3.reference, day3State.current, day3State.awaiting.chapter, day3State.awaiting.completed],
+  [true, "Exodus 3", { book: "EXO", chapter: 4 }, 3, false]);
+
+// Manual override on /bible unblocks awaiting
+const ovRes = await (await worker.fetch(bibleForm({ key: "k", action: "mark_read" }), rxEnv)).json();
+check("/bible mark_read override unblocks awaiting",
+  [ovRes.ok, ovRes.state.awaiting.completed, ovRes.state.awaiting.overridden],
+  [true, true, true]);
+
+// Setup webhook action on /bible registers message_reaction only
+network.length = 0;
+const whSetup = await (await worker.fetch(bibleForm({ key: "k", action: "setup_webhook" }), rxEnv)).json();
+const setWhCall = network.find((n) => n.url.endsWith("/setWebhook"));
+const setWhBody = JSON.parse(setWhCall.body);
+check("/bible setup_webhook registers message_reaction-only webhook with secret",
+  [whSetup.ok, setWhBody.url, setWhBody.secret_token, setWhBody.allowed_updates],
+  [true, "https://x/telegram-webhook", "wh_secret_123", ["message_reaction"]]);
+
+// Status page reports gate & webhook without leaking secrets
+const rxStatus = await (await worker.fetch(new Request("https://x/"), rxEnv)).text();
+check("status page shows reaction gate and webhook status without leaking secret",
+  [rxStatus.includes("bible gate : Exodus 3 -- 0/2 reacted (ready via override)"),
+    rxStatus.includes("webhook    : configured (/telegram-webhook)"),
+    rxStatus.includes("wh_secret_123")],
+  [true, true, false]);
+
 globalThis.fetch = realFetch;
 
 console.log(`\n${ok} passed, ${fails} failed`);

@@ -2,8 +2,11 @@
 
 Every morning at 06:00 Eastern, this posts the **Daily Grace Inspiration**
 devotional from josephprince.org to Telegram groups — translated into each
-group's language by Claude, or in the original English. It runs as one
-Cloudflare Worker, on the Free plan, with no machine left on.
+group's language by Claude, or in the original English. Every evening at 17:30
+Eastern, the same Worker can also post one chapter of a **Daily Bible Reading**
+plan to a dedicated Telegram chat, controlled by a custom book queue at `/bible`
+and gated on emoji reactions so both readers stay on the same chapter. It runs
+as one Cloudflare Worker, on the Free plan, with no machine left on.
 
 Built because reading a daily devotional in a second language meant copying it
 out of Gmail by hand every morning, deleting the ads and footers, and pasting it
@@ -13,14 +16,21 @@ into a translator.
 flowchart LR
     W["josephprince.org<br/>the post itself"] --> T["Translate<br/>Claude, once per language"]
     T --> M["Telegram groups<br/>06:00 Eastern, each in its language"]
-    T <--> C[("Cloudflare KV<br/>delivery records, cache")]
+    T <--> C[("Cloudflare KV<br/>delivery records, cache, Bible queue")]
     W --> L["Local tools<br/>reading view · terminal"]
+    B["bolls.life API<br/>+ bible.com link"] --> BP["Bible pipeline<br/>17:30 Eastern, 1 chapter/day"]
+    UI["/bible Web UI<br/>book queue &amp; version"] --> C
+    BP <--> C
+    BP --> BM["Dedicated Bible chat<br/>(BIBLE_CHAT_ID only)"]
+    BM -. "message_reaction webhook" .-> C
 ```
 
 There are two halves:
 
-- **The morning delivery** — a Cloudflare Worker in JavaScript, in
-  [`worker/`](worker/). This is what the groups get.
+- **The Cloudflare Worker** — JavaScript, in [`worker/`](worker/). Handles both
+  the morning devotional delivery (`06:00` Eastern) and the evening Bible
+  reading delivery (`17:30` Eastern), plus the `/`, `/run`, `/bible`, and
+  `/telegram-webhook` endpoints.
 - **Local tools** — Python, standard library only, in [`local/`](local/): a
   reading view for the past week, a terminal command, and a Claude Code slash
   command. Optional; see [local/README.md](local/README.md).
@@ -52,6 +62,36 @@ There are two halves:
   `RUN_KEY` secret is set, can test the whole job without posting or deliver
   by hand.
 
+## Daily Bible reading
+
+- **Isolated to one chat.** Posts only to the single `BIBLE_CHAT_ID` secret —
+  completely separate from `TELEGRAM_CHAT_ID`, so family devotional groups
+  never receive Bible chapters.
+- **Custom book queue & version picker (`/bible`).** Hosted directly on the
+  Worker with two independently scrollable Old Testament and New Testament
+  columns, a horizontally scrollable queue rail, fly-in/fly-out animations as
+  books move between columns and queue, removal with undo, and a translation
+  selector (default **NLT**, plus ESV, NKJV, KJV, NASB, CSB, AMP, MSG, BSB,
+  NET, LSB). New picks append to the back of the queue on submit; writes and
+  dry-run previews require `RUN_KEY`.
+- **Full chapter text + `bible.com` link.** Fetches clean chapter JSON via the
+  free `bolls.life` API (since `bible.com` returns HTTP 403 to non-browser
+  fetches), formats verses into readable stanzas (auto-splitting long chapters
+  for Telegram), and includes a direct `bible.com` link at the bottom. Zero
+  Claude API cost.
+- **Posts at 17:30 Eastern (5:30 PM), DST-aware.** Shares the Worker's two UTC
+  cron triggers with retries at `18:00` and `19:00` Eastern, running in
+  separate invocations from the `06:00` devotional so neither competes for CPU.
+- **Reaction-gated progression (`/telegram-webhook`).** After sending a
+  chapter, the Worker tracks unique emoji reactions (any emoji, hashed user
+  IDs) via a Telegram webhook subscribed *only* to `message_reaction` updates
+  (authenticated by `TELEGRAM_WEBHOOK_SECRET`). Until `BIBLE_REQUIRED_READERS`
+  (default `2`) distinct readers react, the bot stays completely quiet the next
+  day and holds the next chapter; once both react, the next chapter sends on
+  the following day at 17:30 Eastern. `/bible` shows live read progress, a
+  manual **Mark as Read** override, and a one-click **Setup Reaction Webhook**
+  button.
+
 | Doc | For |
 |---|---|
 | [docs/setup.md](docs/setup.md) | Setting it up from scratch. |
@@ -70,7 +110,7 @@ earlier versions are in the git history.
 
 ```
 daily-grace-translator/
-├── worker/     the morning delivery: a Cloudflare Worker (JavaScript) and its tests
+├── worker/     Cloudflare Worker (JavaScript): morning devotional, evening Bible reading, /bible UI, webhook, and tests
 ├── local/      optional tools for your own computer: reading view, terminal, slash command (Python)
 └── docs/       setup, Telegram groups, and the runbook for a bad morning
 ```
@@ -137,10 +177,14 @@ stray triple asterisks, and the book credit present on every one.
 
 ## Privacy
 
-- The morning delivery's keys (Claude, the Telegram bot) and the group chat
-  ids are secrets on the Cloudflare Worker, and nowhere in this repository.
-  Its logs are private to the Cloudflare account, and never contain a chat id
-  or the devotional.
+- The Worker's keys (Claude, Telegram bot, `RUN_KEY`,
+  `TELEGRAM_WEBHOOK_SECRET`) and chat ids (`TELEGRAM_CHAT_ID`, `BIBLE_CHAT_ID`)
+  are secrets on Cloudflare, and nowhere in this repository. Its logs are
+  private to the Cloudflare account, and never contain chat ids, raw user ids,
+  or devotional text.
+- The Telegram webhook subscribes only to `message_reaction` updates (never
+  ordinary chat messages), ignores any chat other than `BIBLE_CHAT_ID`, and
+  stores only short SHA-256 hashes of reacting user ids.
 - For the local tools, an App Password lives in `.env`, gitignored, and is
   sent only to Gmail. The mailbox is opened **read-only**.
 - The web server binds to `127.0.0.1` — unreachable from your network — and

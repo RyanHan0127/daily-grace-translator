@@ -17,6 +17,17 @@
  */
 
 import { runDaily, destinations, dateIn } from "./pipeline.js";
+import { bookByCode } from "./bible-books.js";
+import {
+  runBible,
+  getBibleState,
+  bibleChatId,
+  recordReactionUpdate,
+  uniqueReaderCount,
+  requiredReaders,
+  BIBLE_LAST_RUN_KEY,
+} from "./bible-pipeline.js";
+import { handleBibleRoute } from "./bible-ui.js";
 
 /** "HH:MM" of a moment, on the wall clock of `timeZone`. */
 export function localTime(ms, timeZone) {
@@ -29,6 +40,10 @@ export function localTime(ms, timeZone) {
 
 function slots(env) {
   return (env.LOCAL_SLOTS || "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function bibleSlots(env) {
+  return (env.BIBLE_LOCAL_SLOTS || "17:30,18:00,19:00").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 // ---------------------------------------------------------------------------
@@ -97,6 +112,37 @@ async function runPage(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Telegram webhook (message_reaction updates only)
+// ---------------------------------------------------------------------------
+
+async function telegramWebhook(request, env) {
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (!env.TELEGRAM_WEBHOOK_SECRET) return new Response("Webhook secret not configured", { status: 404 });
+
+  const header = request.headers.get("x-telegram-bot-api-secret-token") || "";
+  if (!(await sameSecret(header, env.TELEGRAM_WEBHOOK_SECRET))) {
+    return new Response("Forbidden", { status: 403 });
+  }
+
+  let update;
+  try {
+    update = await request.json();
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+
+  const res = await recordReactionUpdate(env, update);
+  if (res.handled) {
+    console.log(
+      `[webhook] reaction on ${res.book} ${res.chapter}: ${res.reacted}/${res.required} (completed=${res.completed})`,
+    );
+  }
+  return new Response(JSON.stringify({ ok: true, handled: res.handled }), {
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Status
 // ---------------------------------------------------------------------------
 
@@ -117,6 +163,42 @@ async function status(env) {
         (r.failed.length ? `; FAILED: ${r.failed.join(", ")}` : "");
     }
   }
+  let bibleChat;
+  try {
+    bibleChat = bibleChatId(env) ? "configured" : "not set (bible reading off)";
+  } catch (err) {
+    bibleChat = `PROBLEM: ${err.message}`;
+  }
+  let bibleNext = "none yet (/bible)";
+  let bibleQueue = "empty";
+  let bibleGate = `ready (${requiredReaders(env)} reactions required)`;
+  let bibleLast = "none yet";
+  if (env.STATE) {
+    const bState = await getBibleState(env);
+    const req = requiredReaders(env);
+    if (bState.current) {
+      const b = bookByCode(bState.current.book);
+      bibleNext = `${b ? b.name : bState.current.book} ${bState.current.chapter} (${bState.version})`;
+    } else {
+      bibleNext = `none yet (${bState.version}, /bible)`;
+    }
+    if (bState.queue.length) {
+      bibleQueue = bState.queue.map((c) => bookByCode(c)?.name || c).join(" -> ");
+    }
+    if (bState.awaiting) {
+      const ab = bookByCode(bState.awaiting.book);
+      const reacted = uniqueReaderCount(bState.awaiting);
+      const label = bState.awaiting.completed
+        ? (bState.awaiting.overridden ? "ready via override" : "ready for next day")
+        : "waiting";
+      bibleGate = `${ab ? ab.name : bState.awaiting.book} ${bState.awaiting.chapter} -- ${reacted}/${req} reacted (${label})`;
+    }
+    const bRaw = await env.STATE.get(BIBLE_LAST_RUN_KEY);
+    if (bRaw) {
+      const br = JSON.parse(bRaw);
+      bibleLast = `${br.date} at ${br.at} -- ${br.reference} (${br.version})`;
+    }
+  }
   const set = (v) => (v ? "configured" : "MISSING");
   const now = Date.now();
   const lines = [
@@ -128,8 +210,16 @@ async function status(env) {
     `bot token  : ${set(env.TELEGRAM_BOT_TOKEN)}`,
     `claude key : ${set(env.ANTHROPIC_API_KEY)}`,
     `storage    : ${env.STATE ? "bound" : "MISSING"}`,
-    `run key    : ${env.RUN_KEY ? "configured (/run)" : "not set (/run is off)"}`,
+    `run key    : ${env.RUN_KEY ? "configured (/run, /bible)" : "not set (/run and /bible writes off)"}`,
     `last run   : ${last}`,
+    "",
+    `bible slots: ${bibleSlots(env).join(",")} ${env.TIME_ZONE}`,
+    `bible chat : ${bibleChat}`,
+    `bible next : ${bibleNext}`,
+    `bible queue: ${bibleQueue}`,
+    `bible gate : ${bibleGate}`,
+    `webhook    : ${env.TELEGRAM_WEBHOOK_SECRET ? "configured (/telegram-webhook)" : "not set"}`,
+    `bible last : ${bibleLast}`,
     "",
     "This page reports status only. It does not run anything.",
   ];
@@ -139,22 +229,48 @@ async function status(env) {
 export default {
   async scheduled(event, env) {
     // scheduledTime is the slot itself, not when the Worker woke up: the
-    // cron can fire twenty seconds late, which must not move it off 06:00.
+    // cron can fire twenty seconds late, which must not move it off the slot.
     const local = localTime(event.scheduledTime, env.TIME_ZONE);
-    if (!slots(env).includes(local)) {
-      console.log(`skip: ${local} ${env.TIME_ZONE} is not a delivery slot (${env.LOCAL_SLOTS}); ` +
+    const runDevo = slots(env).includes(local);
+    const runBibleSlot = bibleSlots(env).includes(local);
+
+    if (!runDevo && !runBibleSlot) {
+      console.log(`skip: ${local} ${env.TIME_ZONE} is not a delivery slot (${env.LOCAL_SLOTS}; bible: ${bibleSlots(env).join(",")}); ` +
         "this is the other side of daylight saving");
       return;
     }
 
-    const result = await runDaily(env, { log: (l) => console.log(l) });
-    // A failure shows in Cloudflare's metrics and logs; the next slot retries.
-    if (result.failed.length) throw new Error(`not delivered: ${result.failed.join(", ")}`);
+    const errors = [];
+    if (runDevo) {
+      try {
+        const result = await runDaily(env, { log: (l) => console.log(l) });
+        // A failure shows in Cloudflare's metrics and logs; the next slot retries.
+        if (result.failed.length) errors.push(`not delivered: ${result.failed.join(", ")}`);
+      } catch (err) {
+        console.error(`[devotional] ERROR: ${err.message}`);
+        errors.push(`devotional: ${err.message}`);
+      }
+    }
+
+    if (runBibleSlot) {
+      try {
+        await runBible(env, { log: (l) => console.log(l) });
+      } catch (err) {
+        console.error(`[bible] ERROR: ${err.message}`);
+        errors.push(`bible: ${err.message}`);
+      }
+    }
+
+    if (errors.length) throw new Error(errors.join("; "));
   },
 
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/telegram-webhook") return telegramWebhook(request, env);
     if (url.pathname === "/run") return runPage(request, env);
+    if (url.pathname === "/bible" || url.pathname === "/bible/") {
+      return handleBibleRoute(request, env, sameSecret);
+    }
     return status(env);
   },
 };

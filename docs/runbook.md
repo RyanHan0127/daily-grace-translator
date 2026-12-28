@@ -13,6 +13,7 @@ a computer, a terminal, or this repository checked out.
 3. Each group's delivery is recorded in the Worker's storage, so a retry only
    posts to a group that missed out.
 4. It lands around **06:01 Eastern**.
+5. At **17:30 Eastern** (5:30 PM, retries at 18:00 and 19:00), if `BIBLE_CHAT_ID` is set and books are queued on `/bible`, it posts the next Bible chapter to that chat only — and then waits quietly until both readers react with any emoji before sending the next chapter the following day.
 
 ## Is it working?
 
@@ -44,6 +45,9 @@ error is printed in plain words.
 **3. Deliver it by hand** -- same page. **Deliver now** posts to every group
 that has not had today's devotional; groups that already have it are
 skipped, so it is safe to press. **Re-send** posts to every group again.
+
+**3b. Bible reading queue, preview & reactions** -- <https://daily-grace-cron.dailygrace.workers.dev/bible>
+Queue or remove books, switch Bible versions, press **Preview Next Chapter** (dry run, posts nothing and does not advance the chapter), click **Mark as Read** to manually unblock the reaction gate if needed, or click **Setup Reaction Webhook** after setting `TELEGRAM_WEBHOOK_SECRET` and making the bot an Admin in the Bible chat. All actions require `RUN_KEY`.
 
 **4. The log** -- Cloudflare dashboard → **Workers & Pages** →
 `daily-grace-cron` → **Observability**. Each morning's run writes a few

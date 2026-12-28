@@ -1,11 +1,15 @@
 # The Daily Grace Worker
 
-One Cloudflare Worker does the whole morning job:
+One Cloudflare Worker runs both daily jobs and hosts the management endpoints:
 
 ```
-06:00 Eastern ─▶ read josephprince.org ─▶ translate once per language ─▶ post to each Telegram group
-  (cron)            (site.js)               (translate.js, Claude)          (telegram.js)
-                                     records per group in Workers KV (pipeline.js)
+06:00 Eastern ─▶ read josephprince.org ─▶ translate once per language ─▶ post to TELEGRAM_CHAT_ID groups
+  (cron)            (site.js)               (translate.js, Claude)          (telegram.js / pipeline.js)
+
+17:30 Eastern ─▶ check reaction gate ─▶ fetch chapter (bolls.life) ─▶ post to BIBLE_CHAT_ID only + bible.com link
+  (cron)         (bible-pipeline.js)         (bible.js)                  ▲
+                                                                         └─ /telegram-webhook (message_reaction)
+/bible        ─▶ manage custom book queue, translation version, dry-run preview, override & webhook setup
 ```
 
 No server, no GitHub Actions, no mailbox. Logs stay private to the Cloudflare
@@ -15,13 +19,17 @@ account.
 
 | File | Role |
 |---|---|
-| `src/index.js` | Entry points: the cron (06:00/06:30/07:30 Eastern, DST-aware), the status page, the `/run` form. |
-| `src/pipeline.js` | The job: which groups still need today's, translate once per language, post, record. |
+| `src/index.js` | Entry points: the cron (06:00 ET devotional + 17:30 ET Bible, DST-aware), status page, `/run`, `/bible`, and `/telegram-webhook`. |
+| `src/pipeline.js` | The morning devotional job: which groups still need today's, translate once per language, post, record. |
 | `src/site.js` | Reads the listing and the post from josephprince.org. A port of `local/fetch_web.py`. |
 | `src/text.js` | HTML tokenizer, whitespace and emphasis repair, the book-credit cut. Ports of the Python originals. |
 | `src/translate.js` | The translation brief, numbered paragraph markers, the Claude call (Anthropic SDK). |
-| `src/telegram.js` | The `TELEGRAM_CHAT_ID` JSON, Telegram HTML formatting, splitting, posting. |
-| `test/worker.test.mjs` | Offline tests: everything outside the Worker is faked, including the Anthropic API under the real SDK. |
+| `src/telegram.js` | `TELEGRAM_CHAT_ID` parsing, Telegram HTML formatting, splitting, `post`/`postWithIds`, and webhook registration. |
+| `src/bible-books.js` | Canonical 66-book Bible metadata (USFM codes, chapter counts) and version catalog. |
+| `src/bible.js` | Fetches a Bible chapter via `bolls.life`, cleans markup, formats for Telegram with a `bible.com` link. |
+| `src/bible-pipeline.js` | KV queue/chapter/reaction-gate state (`bible:*`), webhook reaction tracking, and idempotent daily delivery to `BIBLE_CHAT_ID` only. |
+| `src/bible-ui.js` | The `/bible` web page: horizontal queue rail, 2-column scrollable OT/NT picker with fly-in/fly-out animations, version selector, preview, override, and webhook setup. |
+| `test/worker.test.mjs` | Offline tests: everything outside the Worker is faked, including Anthropic, `bolls.life`, and Telegram. |
 | `test/equivalence.mjs` | Checks the site reader against the Python one on saved real pages (kept out of the repo). |
 
 ## Configuration
@@ -39,7 +47,9 @@ Secrets are set in the dashboard (**Workers & Pages** → `daily-grace-cron` →
 | `ANTHROPIC_API_KEY` | Translation. console.anthropic.com → API Keys. |
 | `TELEGRAM_BOT_TOKEN` | @BotFather → `/mybots` → the bot → API Token. |
 | `TELEGRAM_CHAT_ID` | JSON, chat ids by language: `{"Russian": ["-100…"], "English": ["-100…"]}`. See [docs/telegram.md](../docs/telegram.md). |
-| `RUN_KEY` | Optional. Any long random string; turns on the `/run` form. |
+| `BIBLE_CHAT_ID` | Optional. Single chat id for the 17:30 Eastern daily Bible reading (never sent to `TELEGRAM_CHAT_ID` groups). |
+| `TELEGRAM_WEBHOOK_SECRET` | Optional. Random string (`A-Za-z0-9_-`) verifying Telegram's `message_reaction` webhook on `/telegram-webhook`. |
+| `RUN_KEY` | Optional. Any long random string; turns on `/run` and saving/previewing on `/bible`. |
 
 Storage is the `STATE` KV namespace bound in `wrangler.toml`:
 
@@ -48,14 +58,27 @@ Storage is the `STATE` KV namespace bound in `wrangler.toml`:
 | `delivered:<date>:<group>` | That group has that day. A retry skips it. Kept 60 days. |
 | `translation:<date>:<lang>:<hash>` | The translation of that exact English text, so a retry does not pay twice. Kept 14 days. |
 | `last-run` | A summary for the status page. |
+| `bible:state` | Daily Bible reading state: active `{ book, chapter }`, queued books, selected translation (default `NLT`), and `awaiting` reaction gate (`messageIds`, hashed reader IDs, `completed`). |
+| `bible:delivered:<date>` | Idempotency marker for today's Bible chapter so 18:00/19:00 retries never double-post or double-advance. Kept 60 days. |
+| `bible:last-run` | Summary of the last Bible chapter sent. |
 
 `<group>` is a hash of the language and chat id; neither a chat id nor the
 devotional is ever written to the log.
 
-## The status page and `/run`
+## The status page, `/run`, and `/bible`
 
 `https://daily-grace-cron.dailygrace.workers.dev` reports configuration and
-the last run, and triggers nothing.
+the last run (for both Daily Grace and Bible reading), and triggers nothing.
+
+`/bible` manages the daily 5:30 PM Eastern Bible reading queue and translation
+version (default `NLT`). Click books in the Old Testament or New Testament
+columns in the order you want to read them, select a Bible version, and enter
+`RUN_KEY` to append them to the back of the queue (or click **Preview Next
+Chapter** for a dry run without posting). Once a chapter is sent, the Worker
+waits quietly for both readers (`BIBLE_REQUIRED_READERS`, default 2) to react
+with any emoji via `/telegram-webhook` before sending the next chapter the
+following day (with a manual **Mark as Read** override and **Setup Reaction
+Webhook** button on `/bible`).
 
 `/run` is a form, behind `RUN_KEY`: **Test** runs the whole job without
 posting and shows each group's message (and checks the bot can reach each
@@ -71,7 +94,7 @@ Workers** template (Account resources: your account; no zone policy needed).
 ```bash
 cd worker
 npm install
-npm test                                  # 89 offline checks
+npm test                                  # 129 offline checks
 CLOUDFLARE_API_TOKEN=... npx wrangler@4.40.0 deploy
 ```
 
