@@ -13,6 +13,7 @@ import {
   getBibleState,
   saveBibleState,
   applyBibleUpdate,
+  uniqueReaderCount,
   requiredReaders,
   runBible,
   BIBLE_LAST_RUN_KEY,
@@ -297,4 +298,87 @@ export async function handleBibleRoute(request, env, sameSecret) {
   } catch (err) {
     return respondError(err.message || String(err), 400);
   }
+}
+
+function adminPage(body, status = 200) {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Bible Reading Admin</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:16px;
+background:#fafafa;color:#222}@media(prefers-color-scheme:dark){body{background:#161616;color:#eee}
+input,button{background:#222;color:#eee;border-color:#555}}input,button{font:inherit;padding:10px;
+border:1px solid #bbb;border-radius:8px;width:100%;box-sizing:border-box;margin:6px 0;cursor:pointer}
+input{cursor:text}.meta{color:#666;font-size:.92rem;margin:0 0 14px}@media(prefers-color-scheme:dark){.meta{color:#aaa}}
+pre{white-space:pre-wrap;background:rgba(127,127,127,.12);padding:12px;border-radius:8px}
+.msg{border-left:3px solid #888;padding-left:12px;margin:12px 0;white-space:pre-wrap}
+.links{display:flex;gap:14px;margin-top:16px;font-size:.9rem}</style>
+</head><body>${body}</body></html>`, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+const ADMIN_FORM = `<form method="post" action="/bible/admin">
+<input type="password" name="key" placeholder="Passcode" autocomplete="current-password" required>
+<button name="action" value="preview">Preview Next Chapter (posts nothing)</button>
+<button name="action" value="deliver">Send Today's Chapter (respects daily guard &amp; reaction gate)</button>
+</form>
+<div class="links"><a href="/bible">Bible Library</a><a href="/">Status</a><a href="/run">Devotional Run</a></div>`;
+
+/**
+ * Simple admin testing page (/bible/admin) for previewing or manually sending
+ * today's Bible chapter without cluttering the customer-facing /bible library.
+ */
+export async function handleBibleAdminRoute(request, env, sameSecret) {
+  if (!env.RUN_KEY) {
+    return adminPage("<p>Bible admin tools are off: set a RUN_KEY secret on the Worker to turn them on.</p>", 404);
+  }
+  if (!env.STATE) {
+    return adminPage("<p>STATE KV namespace is not bound to the Worker.</p>", 500);
+  }
+
+  if (request.method === "GET") {
+    const state = await getBibleState(env);
+    const req = requiredReaders(env);
+    const nextLabel = state.current
+      ? `${bookByCode(state.current.book)?.name || state.current.book} ${state.current.chapter} (${state.version})`
+      : `none queued (${state.version})`;
+    let gateLabel = "ready";
+    if (state.awaiting) {
+      const ab = bookByCode(state.awaiting.book)?.name || state.awaiting.book;
+      const reacted = uniqueReaderCount(state.awaiting);
+      gateLabel = `${ab} ${state.awaiting.chapter} (${reacted}/${req} reacted${state.awaiting.completed ? ", ready" : ", waiting"})`;
+    }
+    return adminPage(`<h1>Bible Reading Admin</h1>
+<p class="meta">Next: ${esc(nextLabel)} · Gate: ${esc(gateLabel)}</p>${ADMIN_FORM}`);
+  }
+
+  if (request.method !== "POST") {
+    return adminPage("<p>Method not allowed.</p>", 405);
+  }
+
+  const form = await request.formData();
+  if (!(await sameSecret(String(form.get("key") || ""), env.RUN_KEY))) {
+    return adminPage(`<p>Wrong passcode.</p>${ADMIN_FORM}`, 403);
+  }
+
+  const action = String(form.get("action") || "preview") === "deliver" ? "deliver" : "preview";
+  const dryRun = action === "preview";
+  const origin = new URL(request.url).origin;
+  const lines = [];
+  let result = null;
+  let error = null;
+
+  try {
+    result = await runBible(env, { dryRun, force: false, baseUrl: origin, log: (l) => lines.push(l) });
+  } catch (err) {
+    error = err;
+  }
+
+  for (const l of lines) console.log(`[bible admin ${action}] ${l}`);
+  if (error) console.error(`[bible admin ${action}] ERROR: ${error.message}`);
+
+  const previews = (result?.previews || []).map((p) =>
+    `<h2>${esc(p.label)}</h2>` + p.messages.map((m) => `<div class="msg">${m}</div>`).join("")
+  ).join("");
+
+  return adminPage(`<h1>Bible Reading Admin: ${esc(action)}</h1>
+<pre>${esc(lines.join("\n"))}${error ? `\nERROR: ${esc(error.message)}` : ""}</pre>${previews}
+<div class="links"><a href="/bible/admin">Back</a><a href="/bible">Bible Library</a><a href="/">Status</a></div>`, error ? 500 : 200);
 }

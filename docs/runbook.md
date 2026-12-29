@@ -46,8 +46,8 @@ error is printed in plain words.
 that has not had today's devotional; groups that already have it are
 skipped, so it is safe to press. **Re-send** posts to every group again.
 
-**3b. Bible reading queue, preview & manual send** -- <https://daily-grace-cron.dailygrace.workers.dev/bible>
-Queue or remove books, switch Bible versions, press **Preview Next Chapter** (dry run, posts nothing and does not advance the chapter), or press **Send Today's Chapter** (respects today's delivery guard and the Telegram emoji reaction gate). All actions require the **Passcode** (`RUN_KEY`). If Telegram upgrades the Bible group to a supergroup, the Worker automatically saves the migrated chat ID and retries. Both readers must react with any emoji in Telegram to unlock the next day's chapter.
+**3b. Bible reading queue & admin testing** -- <https://daily-grace-cron.dailygrace.workers.dev/bible> (queue & translation) and <https://daily-grace-cron.dailygrace.workers.dev/bible/admin> (admin testing).
+Use `/bible` to queue or remove books and switch Bible versions with **Passcode** (`RUN_KEY`). Use `/bible/admin` to **Preview Next Chapter** (dry run, posts nothing and does not advance the chapter) or **Send Today's Chapter** (respects today's delivery guard and the Telegram emoji reaction gate). If Telegram upgrades the Bible group to a supergroup, the Worker automatically saves the migrated chat ID and retries. Both readers must react with any emoji in Telegram to unlock the next day's chapter.
 
 **4. The log** -- Cloudflare dashboard → **Workers & Pages** →
 `daily-grace-cron` → **Observability**. Each morning's run writes a few

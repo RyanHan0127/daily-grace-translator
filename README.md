@@ -80,14 +80,16 @@ There are two halves:
   that adapts automatically to each viewer's local clock (**Sunlight** light
   mode at **7:00 AM**, **Moonlight** dark mode at **6:00 PM**, with a header
   preview toggle). Supports 11 translations (default **NLT**, plus ESV, NKJV,
-  KJV, NASB, CSB, AMP, MSG, BSB, NET, LSB), **Preview Next Chapter**, and
-  **Send Today's Chapter** (all authenticated via the **Passcode** / `RUN_KEY`
-  secret).
-- **Full chapter text + `bible.com` link.** Fetches clean chapter JSON via the
-  free `bolls.life` API (since `bible.com` returns HTTP 403 to non-browser
-  fetches), formats verses into readable stanzas (auto-splitting long chapters
-  for Telegram), and includes a direct `bible.com` link at the bottom. Zero
-  Claude API cost.
+  KJV, NASB, CSB, AMP, MSG, BSB, NET, LSB) saved via the **Passcode**
+  (`RUN_KEY`). Admin testing tools (**Preview Next Chapter** and **Send
+  Today's Chapter**) live separately at `/bible/admin`.
+- **Full chapter text, section headings + `bible.com` link.** Fetches clean
+  chapter JSON via the free `bolls.life` API (since `bible.com` returns HTTP
+  403 to non-browser fetches), overlays top-of-chapter and mid-chapter story
+  section titles from `LSB` whenever the selected translation omits them,
+  formats verses into readable stanzas (auto-splitting long chapters for
+  Telegram), and includes a direct `bible.com` link at the bottom. Zero Claude
+  API cost.
 - **Posts at 17:30 Eastern (5:30 PM), DST-aware.** Shares the Worker's two UTC
   cron triggers with retries at `18:00` and `19:00` Eastern, running in
   separate invocations from the `06:00` devotional so neither competes for CPU.

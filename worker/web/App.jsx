@@ -8,7 +8,6 @@ import SpotlightCard from "./components/SpotlightCard.jsx";
 import WarmTooltip, { WarmTooltipGroup } from "./components/WarmTooltip.jsx";
 import Counter from "./components/Counter.jsx";
 import GlideSelect from "./components/GlideSelect.jsx";
-import FoldSend from "./components/FoldSend.jsx";
 import SwipeToast from "./components/SwipeToast.jsx";
 import Grainient from "./components/Grainient.jsx";
 import SideRays from "./components/SideRays.jsx";
@@ -72,10 +71,9 @@ export function App({ boot }) {
 
   const [version, setVersion] = useState(boot.state.version || "NLT");
   const [runKey, setRunKey] = useState("");
-  const [busy, setBusy] = useState(null); // "save" | "preview" | "deliver" | null
+  const [busy, setBusy] = useState(null); // "save" | null
   const [toast, setToast] = useState(null); // { id, title, description, kind }
   const toastSeq = useRef(0);
-  const [previewData, setPreviewData] = useState(null);
 
   // Adaptive local-time theme: 7:00 AM -> Light (Sunlight), 6:00 PM -> Dark (Moonlight)
   const [themePref, setThemePref] = useState("auto"); // "auto" | "light" | "dark"
@@ -416,72 +414,6 @@ export function App({ boot }) {
       showToast("Bookshelf updated", "", "ok");
     } catch (err) {
       showToast("Network error", String(err.message || err), "err");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePreview = async () => {
-    const key = runKey.trim();
-    if (!key) {
-      showToast("Passcode required", "Please enter passcode to preview the next chapter.", "err");
-      return;
-    }
-    setBusy("preview");
-    setPreviewData(null);
-    try {
-      const res = await fetch("/bible", {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new URLSearchParams({ action: "preview", key }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast("Preview failed", data.error || "Preview failed.", "err");
-        return;
-      }
-      setPreviewData(data);
-      showToast("Preview ready", "Nothing posted and chapter was not advanced.", "ok");
-    } catch (err) {
-      showToast("Preview failed", String(err.message || err), "err");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleDeliverNow = async () => {
-    const key = runKey.trim();
-    if (!key) {
-      const msg = "Please enter passcode to send today's chapter.";
-      showToast("Passcode required", msg, "err");
-      throw new Error(msg);
-    }
-    setBusy("deliver");
-    try {
-      const res = await fetch("/bible", {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new URLSearchParams({ action: "deliver", key }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        const msg = data.error || "Delivery failed.";
-        const err = new Error(msg);
-        err._toasted = true;
-        showToast("Delivery failed", msg, "err");
-        throw err;
-      }
-      if (data.state) setSavedState(data.state);
-      showToast(
-        data.delivered ? "Chapter delivered" : "Nothing sent",
-        data.message || "Delivery completed.",
-        "ok",
-      );
-    } catch (err) {
-      if (!err._toasted) {
-        showToast("Delivery failed", String(err.message || err), "err");
-      }
-      throw err;
     } finally {
       setBusy(null);
     }
@@ -982,57 +914,8 @@ export function App({ boot }) {
                 >
                   {busy === "save" ? "Saving..." : "Submit Changes"}
                 </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  id="preview-btn"
-                  disabled={!boot.hasRunKey || busy !== null}
-                  onClick={handlePreview}
-                >
-                  {busy === "preview" ? "Loading Preview..." : "Preview Next Chapter"}
-                </button>
-                <FoldSend
-                  className="library-fold-send"
-                  onSend={handleDeliverNow}
-                  label="Send Today's Chapter"
-                  pendingLabel="Sending..."
-                  successLabel="Delivered!"
-                  retryLabel="Try again"
-                  background={isDark ? "#6b482c" : "#4a3220"}
-                  color="#fbf6ea"
-                  successColor="#9ae0be"
-                  errorColor="#f3a69c"
-                  width={196}
-                  height={40}
-                  radius={8}
-                  disabled={!boot.hasRunKey || !boot.hasBibleChat || (busy !== null && busy !== "deliver")}
-                />
               </div>
             </form>
-
-            {previewData && (
-              <div id="preview-box" style={{ marginTop: 12 }}>
-                {previewData.logs?.length > 0 && (
-                  <pre className="preview-log">{previewData.logs.join("\n")}</pre>
-                )}
-                {previewData.previews?.length > 0 ? (
-                  previewData.previews.map((p, idx) => (
-                    <div key={idx}>
-                      <h3 style={{ margin: "12px 0 6px", fontSize: "0.95rem" }}>{p.label}</h3>
-                      {(p.messages || []).map((html, mi) => (
-                        <div
-                          key={mi}
-                          className="preview-msg"
-                          dangerouslySetInnerHTML={{ __html: html }}
-                        />
-                      ))}
-                    </div>
-                  ))
-                ) : (
-                  <div className="banner">Nothing queued to preview yet.</div>
-                )}
-              </div>
-            )}
           </SpotlightCard>
 
           {/* BOTTOM: Unified 4-Row Oak Bible Library Bookcase (Top 2 = OT, Bottom 2 = NT) */}

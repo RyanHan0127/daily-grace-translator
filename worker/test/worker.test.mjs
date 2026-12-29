@@ -786,6 +786,34 @@ check("/bible deliver posts chapter, sets awaiting gate on it, and prevents doub
     del2.ok, del2.delivered, del2.status],
   [true, true, { book: "EXO", chapter: 3 }, 2, false, true, false, "already_delivered"]);
 
+// /bible/admin testing page: GET, auth, preview, and deliver
+const adminEnv = wenv({ STATE: kv(), BIBLE_CHAT_ID: BIBLE_CHAT, RUN_KEY: "k", BIBLE_REQUIRED_READERS: "2" });
+await saveBibleState(adminEnv, { version: "NLT", current: { book: "EXO", chapter: 3 }, queue: ["LEV"], hasStarted: true });
+check("/bible/admin returns 404 without RUN_KEY",
+  (await worker.fetch(new Request("https://x/bible/admin"), wenv({ STATE: kv() }))).status, 404);
+const adminGet = await worker.fetch(new Request("https://x/bible/admin"), adminEnv);
+const adminGetHtml = await adminGet.text();
+check("/bible/admin GET renders Preview and Send Today's Chapter form",
+  [adminGet.status, adminGetHtml.includes("Preview Next Chapter"), adminGetHtml.includes("Send Today's Chapter"),
+    adminGetHtml.includes("Exodus 3 (NLT)")],
+  [200, true, true, true]);
+const adminForm = (fields) => new Request("https://x/bible/admin", { method: "POST", body: new URLSearchParams(fields) });
+check("/bible/admin POST rejects wrong passcode",
+  (await worker.fetch(adminForm({ key: "nope", action: "preview" }), adminEnv)).status, 403);
+network.length = 0;
+const adminPrev = await (await worker.fetch(adminForm({ key: "k", action: "preview" }), adminEnv)).text();
+check("/bible/admin preview shows passage without posting or advancing",
+  [adminPrev.includes("Exodus 3 (NLT)"), network.some((n) => n.url.endsWith("/sendMessage")),
+    (await getBibleState(adminEnv)).current.chapter],
+  [true, false, 3]);
+network.length = 0;
+const adminDel = await worker.fetch(adminForm({ key: "k", action: "deliver" }), adminEnv);
+const adminDelHtml = await adminDel.text();
+check("/bible/admin deliver posts Exodus 3, advances to ch 4, and sets reaction gate on ch 3",
+  [adminDel.status, adminDelHtml.includes("posted 1 message(s)"),
+    (await getBibleState(adminEnv)).current, (await getBibleState(adminEnv)).awaiting.chapter],
+  [200, true, { book: "EXO", chapter: 4 }, 3]);
+
 globalThis.fetch = realFetch;
 
 console.log(`\n${ok} passed, ${fails} failed`);

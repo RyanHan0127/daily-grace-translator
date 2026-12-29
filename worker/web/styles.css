@@ -862,6 +862,11 @@ select:focus, input[type="password"]:focus {
   gap: 10px;
   align-items: center;
 }
+@media (max-width: 640px) {
+  .actions .btn-primary {
+    width: 100%;
+  }
+}
 .btn-primary {
   font: 600 0.92rem/1.2 var(--font-sans);
   padding: 11px 22px;

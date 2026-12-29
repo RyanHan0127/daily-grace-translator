@@ -27,7 +27,7 @@ import {
   requiredReaders,
   BIBLE_LAST_RUN_KEY,
 } from "./bible-pipeline.js";
-import { handleBibleRoute } from "./bible-ui.js";
+import { handleBibleRoute, handleBibleAdminRoute } from "./bible-ui.js";
 
 /** "HH:MM" of a moment, on the wall clock of `timeZone`. */
 export function localTime(ms, timeZone) {
@@ -213,7 +213,7 @@ async function status(env) {
     `bot token  : ${set(env.TELEGRAM_BOT_TOKEN)}`,
     `claude key : ${set(env.ANTHROPIC_API_KEY)}`,
     `storage    : ${env.STATE ? "bound" : "MISSING"}`,
-    `run key    : ${env.RUN_KEY ? "configured (/run, /bible)" : "not set (/run and /bible writes off)"}`,
+    `run key    : ${env.RUN_KEY ? "configured (/run, /bible, /bible/admin)" : "not set (/run and /bible writes off)"}`,
     `last run   : ${last}`,
     "",
     `bible slots: ${bibleSlots(env).join(",")} ${env.TIME_ZONE}`,
@@ -271,6 +271,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/telegram-webhook") return telegramWebhook(request, env);
     if (url.pathname === "/run") return runPage(request, env);
+    if (url.pathname === "/bible/admin" || url.pathname === "/bible/admin/") {
+      return handleBibleAdminRoute(request, env, sameSecret);
+    }
     if (url.pathname === "/bible" || url.pathname === "/bible/") {
       return handleBibleRoute(request, env, sameSecret);
     }

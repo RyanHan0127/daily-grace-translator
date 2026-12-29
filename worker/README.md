@@ -9,7 +9,8 @@ One Cloudflare Worker runs both daily jobs and hosts the management endpoints:
 17:30 Eastern ─▶ check reaction gate ─▶ fetch chapter (bolls.life) ─▶ post to BIBLE_CHAT_ID only + bible.com link
   (cron)         (bible-pipeline.js)         (bible.js)                  ▲
                                                                          └─ /telegram-webhook (message_reaction)
-/bible        ─▶ manage custom book queue, translation version, dry-run preview & send today's chapter
+/bible        ─▶ manage custom book queue & translation version
+/bible/admin  ─▶ admin testing page: dry-run preview & send today's chapter
 ```
 
 No server, no GitHub Actions, no mailbox. Logs stay private to the Cloudflare
@@ -26,9 +27,9 @@ account.
 | `src/translate.js` | The translation brief, numbered paragraph markers, the Claude call (Anthropic SDK). |
 | `src/telegram.js` | `TELEGRAM_CHAT_ID` parsing, Telegram HTML formatting, splitting, `post`/`postWithIds` (including `migrate_to_chat_id` detection), and webhook helpers. |
 | `src/bible-books.js` | Canonical 66-book Bible metadata (USFM codes, chapter counts) and version catalog. |
-| `src/bible.js` | Fetches a Bible chapter via `bolls.life`, cleans markup, formats for Telegram with a `bible.com` link. |
+| `src/bible.js` | Fetches a Bible chapter via `bolls.life` (plus section/pericope headings from `LSB` when omitted), cleans markup, and formats for Telegram with a `bible.com` link. |
 | `src/bible-pipeline.js` | KV queue/chapter/reaction-gate state (`bible:*`), automatic supergroup migration persistence, webhook reaction tracking, and idempotent daily delivery to `BIBLE_CHAT_ID` only. |
-| `src/bible-ui.js` | Serves the `/bible` HTML shell (bootstrapping live KV state + static assets + initial local-time theme) and handles authenticated `POST /bible` actions (`save`, `preview`, `deliver`). |
+| `src/bible-ui.js` | Serves the `/bible` HTML shell (bootstrapping live KV state + static assets + initial local-time theme), the `/bible/admin` testing form, and authenticated POST actions. |
 | `web/` | React + Motion + React Bits (`-JS-CSS`) source for the 3D Ivory & Oak Bible Library (`/bible`), built with Vite into `public/bible-app/` (`npm run build:ui`). |
 | `test/worker.test.mjs` | Offline tests: everything outside the Worker is faked, including Anthropic, `bolls.life`, and Telegram. |
 | `test/equivalence.mjs` | Checks the site reader against the Python one on saved real pages (kept out of the repo). |
@@ -80,8 +81,9 @@ over an interactive steeping-tea watercolor (`Grainient`) and window ray
 7:00 AM, **Moonlight** at 6:00 PM). Click any book to fly it onto the Reading
 Bookshelf (leaving its empty slot behind), click any queued book to return it,
 pick a Bible translation (default `NLT`), and enter the **Passcode** (`RUN_KEY`)
-to **Submit Changes**, **Preview Next Chapter**, or **Send Today's Chapter**.
-Once a chapter is sent, the Worker waits quietly for both readers
+to **Submit Changes**. Admin testing tools (**Preview Next Chapter** and **Send
+Today's Chapter**) live on a separate `/bible/admin` page (also gated by
+`RUN_KEY`). Once a chapter is sent, the Worker waits quietly for both readers
 (`BIBLE_REQUIRED_READERS`, default 2) to react with any emoji in Telegram via
 `/telegram-webhook` before sending the next chapter the following day.
 
@@ -100,7 +102,7 @@ Workers** template (Account resources: your account; no zone policy needed).
 cd worker
 npm install
 npm run build:ui                          # rebuild React + Motion 3D UI into public/bible-app/
-npm test                                  # 132 offline checks
+npm test                                  # 139 offline checks
 CLOUDFLARE_API_TOKEN=... npx wrangler@4.40.0 deploy
 ```
 
