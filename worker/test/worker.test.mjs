@@ -12,7 +12,7 @@ import { markBlocks, unmarkBlocks, stripMarkers, translate, normalizeLang } from
 import { parseChats, render, split, messagesFor, post } from "../src/telegram.js";
 import { runDaily, dateIn } from "../src/pipeline.js";
 import { BIBLE_BOOKS, BIBLE_VERSIONS, bookByCode, versionByCode, bibleComUrl } from "../src/bible-books.js";
-import { cleanVerseText, formatChapter, fetchChapter } from "../src/bible.js";
+import { cleanVerseText, extractSectionHeadings, formatChapter, fetchChapter } from "../src/bible.js";
 import {
   emptyBibleState,
   applyBibleUpdate,
@@ -321,6 +321,10 @@ const FAKE_EXO_VERSES = [
   { pk: 1, verse: 1, text: "These are the names of the sons of Israel who moved to Egypt with their father:" },
   { pk: 2, verse: 2, text: "Reuben, Simeon, Levi, Judah," },
 ];
+const FAKE_EXO_LSB_VERSES = [
+  { pk: 1, verse: 1, text: "<b>Israel Multiplies in Egypt</b><br/>Now these are the names of the sons of Israel." },
+  { pk: 2, verse: 2, text: "Reuben, Simeon, Levi, and Judah;" },
+];
 const network = [];
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === "string" ? input : input.url;
@@ -328,6 +332,9 @@ globalThis.fetch = async (input, init = {}) => {
   network.push({ url, headers: init.headers instanceof Headers ? Object.fromEntries(init.headers) : init.headers, body });
   if (url.endsWith("/blog/daily-grace-inspirations")) return new Response(`<html><body>${LIVE_LISTING}</body></html>`);
   if (url.includes("/blog/daily-grace-inspirations/")) return new Response(postHtml(BODY));
+  if (url.startsWith("https://bolls.life/get-chapter/LSB/")) {
+    return new Response(JSON.stringify(FAKE_EXO_LSB_VERSES), { headers: { "content-type": "application/json" } });
+  }
   if (url.startsWith("https://bolls.life/get-chapter/")) {
     return new Response(JSON.stringify(FAKE_EXO_VERSES), { headers: { "content-type": "application/json" } });
   }
@@ -424,6 +431,35 @@ check("formatChapter includes title, verses, and bible.com link",
   [formatted.title, formatted.text.includes("**1** These are the names"),
     formatted.text.includes("https://www.bible.com/bible/116/EXO.1.NLT")],
   ["Daily Bible Reading — Exodus 1 (NLT)", true, true]);
+
+// Mid-chapter-only section headings (no heading on verse 1, splits mid-chapter)
+const midChapterVerses = [
+  { pk: 1, verse: 1, text: "The Lord continued speaking to Moses." },
+  { pk: 2, verse: 2, text: "Tell Aaron everything I command you." },
+  { pk: 8, verse: 8, text: "Then the Lord said to Moses and Aaron," },
+  { pk: 14, verse: 14, text: "Then the Lord said to Moses, Pharaoh's heart is stubborn." },
+];
+const midLsb = [
+  { pk: 1, verse: 1, text: "And Yahweh spoke to Moses." },
+  { pk: 8, verse: 8, text: "<b>Aaron’s Staff Becomes a Serpent</b><br/>Now Yahweh spoke to Moses and Aaron." },
+  { pk: 14, verse: 14, text: "<b>The Plague of Water Turning to Blood</b><br/>Then Yahweh said to Moses." },
+];
+const midHeadings = extractSectionHeadings(midLsb);
+const formattedMid = formatChapter(bookByCode("EXO"), 7, versionByCode("NLT"), midChapterVerses, { headings: midHeadings });
+const midBlocks = formattedMid.text.split("\n\n");
+check("mid-chapter headings split stanzas without forcing a verse-1 title",
+  [midHeadings.has(1), midBlocks[2].startsWith("**1** "),
+    midBlocks.includes("**Aaron’s Staff Becomes a Serpent**"),
+    midBlocks.includes("**The Plague of Water Turning to Blood**"),
+    midBlocks[midBlocks.indexOf("**Aaron’s Staff Becomes a Serpent**") + 1].startsWith("**8** ")],
+  [false, true, true, true, true]);
+
+// fetchChapter overlays supplemental LSB section headings onto NLT chapters
+const fetchedWithHeadings = await fetchChapter("EXO", 1, "NLT");
+check("fetchChapter overlays section headings onto NLT chapters",
+  fetchedWithHeadings.text.includes("**Israel Multiplies in Egypt**\n\n**1** These are the names"),
+  true);
+
 await rejects("fetchChapter refuses out-of-range chapter", () => fetchChapter("EXO", 41, "NLT"), "Invalid chapter");
 await rejects("fetchChapter refuses unknown version", () => fetchChapter("EXO", 1, "NOPE"), "Unsupported Bible version");
 
