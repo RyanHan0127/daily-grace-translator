@@ -303,6 +303,34 @@ await rejects("missing storage is refused", () => job(env()), "STATE");
 await rejects("a malformed chat list fails before anything is fetched",
   () => job(env({ STATE: kv(), TELEGRAM_CHAT_ID: `{"Russian": ["-5x"]}` })), '"Russian"');
 
+// Supergroup upgrade auto-migration in Daily Grace morning devotional pipeline
+const migDevoStore = kv();
+const OLD_EN = "-598765432";
+const NEW_EN = "-1002999888777";
+const migDevoPosts = [];
+const migDevoEnv = env({
+  STATE: migDevoStore,
+  TELEGRAM_CHAT_ID: JSON.stringify({ Russian: [MAIN], English: [OLD_EN] }),
+});
+const migDevoDeps = {
+  ...deps,
+  post: async (_tok, chat) => {
+    migDevoPosts.push(chat);
+    if (chat === OLD_EN) {
+      const err = new Error("Telegram said: Bad Request: group chat was upgraded to a supergroup chat");
+      err.migrateToChatId = NEW_EN;
+      throw err;
+    }
+    return 1;
+  },
+};
+const migDevoR1 = await runDaily(migDevoEnv, { log: () => {}, deps: migDevoDeps });
+migDevoPosts.length = 0;
+const migDevoR2 = await runDaily(migDevoEnv, { force: true, log: () => {}, deps: migDevoDeps });
+check("morning devotional auto-migrates upgraded supergroup and reuses new id next run",
+  [migDevoR1.delivered, migDevoR1.failed, migDevoR2.delivered, migDevoPosts],
+  [["group 1 (ru)", "group 2 (en)"], [], ["group 1 (ru)", "group 2 (en)"], [MAIN, NEW_EN]]);
+
 // ---------------------------------------------------------------------------
 console.log("worker");
 check("New York time across daylight saving",

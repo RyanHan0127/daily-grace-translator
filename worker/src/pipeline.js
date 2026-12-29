@@ -26,6 +26,41 @@ import { splitBlocks, headingCount, sha256Hex } from "./text.js";
 export class ConfigError extends Error {}
 
 const DAY = 86400;
+const CHAT_ID = /^(-?\d+|@\w{4,})$/;
+
+async function chatMigrationKey(rawChat) {
+  return `chat-migration:${await sha256Hex(String(rawChat), 16)}`;
+}
+
+async function resolveMigratedChat(env, rawChat) {
+  if (!env.STATE) return rawChat;
+  const stored = await env.STATE.get(await chatMigrationKey(rawChat));
+  if (!stored) return rawChat;
+  try {
+    const rec = JSON.parse(stored);
+    if (typeof rec?.to === "string" && CHAT_ID.test(rec.to)) return rec.to;
+  } catch {
+    // Ignore malformed record and fall back to configured chat id.
+  }
+  return rawChat;
+}
+
+async function withChatMigration(env, rawChat, targetChat, fn, log, label) {
+  try {
+    return await fn(targetChat);
+  } catch (err) {
+    const migrated = err?.migrateToChatId;
+    if (!migrated || migrated === targetChat || !CHAT_ID.test(migrated)) throw err;
+    if (env.STATE) {
+      await env.STATE.put(
+        await chatMigrationKey(rawChat),
+        JSON.stringify({ to: String(migrated), at: new Date().toISOString() }),
+      );
+    }
+    log(`${label.padEnd(18)}: group chat upgraded to supergroup; saved migrated chat id and retrying`);
+    return await fn(migrated);
+  }
+}
 
 /** 'YYYY-MM-DD' on the wall clock of `timeZone`. */
 export function dateIn(ms, timeZone) {
@@ -143,15 +178,26 @@ export async function runDaily(env, { dryRun = false, force = false, log = conso
     const version = versions.get(dest.code);
     if (version.error) { failed.push(dest.label); continue; }
     try {
+      const targetChat = await resolveMigratedChat(env, dest.chat);
       if (dryRun) {
         const messages = messagesFor(version.text, version.title);
         previews.push({ label: dest.label, code: dest.code, messages });
         // Prove the token and the bot's membership without posting.
-        const kind = env.TELEGRAM_BOT_TOKEN ? await reach(env.TELEGRAM_BOT_TOKEN, dest.chat) : null;
+        const kind = env.TELEGRAM_BOT_TOKEN
+          ? await withChatMigration(
+            env, dest.chat, targetChat,
+            (chat) => reach(env.TELEGRAM_BOT_TOKEN, chat),
+            log, dest.label,
+          )
+          : null;
         log(`${dest.label.padEnd(18)}: would post ${messages.length} message(s) via ${version.backend}` +
           (kind ? `; bot can reach this ${kind}` : "; bot token not set, Telegram not checked"));
       } else {
-        const count = await post(env.TELEGRAM_BOT_TOKEN, dest.chat, version.text, version.title);
+        const count = await withChatMigration(
+          env, dest.chat, targetChat,
+          (chat) => post(env.TELEGRAM_BOT_TOKEN, chat, version.text, version.title),
+          log, dest.label,
+        );
         await env.STATE.put(`delivered:${devo.date}:${dest.key}`,
           JSON.stringify({ at: new Date(now).toISOString(), title: version.title, group: dest.label }),
           { expirationTtl: 60 * DAY });
