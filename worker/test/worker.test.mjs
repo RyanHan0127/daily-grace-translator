@@ -666,28 +666,89 @@ check("Day 3 after 2/2 reacted sends Exodus 3 and resets awaiting for Exodus 3",
   [day3.delivered, day3.reference, day3State.current, day3State.awaiting.chapter, day3State.awaiting.completed],
   [true, "Exodus 3", { book: "EXO", chapter: 4 }, 3, false]);
 
-// Manual override on /bible unblocks awaiting
-const ovRes = await (await worker.fetch(bibleForm({ key: "k", action: "mark_read" }), rxEnv)).json();
-check("/bible mark_read override unblocks awaiting",
-  [ovRes.ok, ovRes.state.awaiting.completed, ovRes.state.awaiting.overridden],
-  [true, true, true]);
-
-// Setup webhook action on /bible registers message_reaction only
-network.length = 0;
-const whSetup = await (await worker.fetch(bibleForm({ key: "k", action: "setup_webhook" }), rxEnv)).json();
-const setWhCall = network.find((n) => n.url.endsWith("/setWebhook"));
-const setWhBody = JSON.parse(setWhCall.body);
-check("/bible setup_webhook registers message_reaction-only webhook with secret",
-  [whSetup.ok, setWhBody.url, setWhBody.secret_token, setWhBody.allowed_updates],
-  [true, "https://x/telegram-webhook", "wh_secret_123", ["message_reaction"]]);
-
 // Status page reports gate & webhook without leaking secrets
 const rxStatus = await (await worker.fetch(new Request("https://x/"), rxEnv)).text();
 check("status page shows reaction gate and webhook status without leaking secret",
-  [rxStatus.includes("bible gate : Exodus 3 -- 0/2 reacted (ready via override)"),
+  [rxStatus.includes("bible gate : Exodus 3 -- 0/2 reacted (waiting)"),
     rxStatus.includes("webhook    : configured (/telegram-webhook)"),
     rxStatus.includes("wh_secret_123")],
   [true, true, false]);
+
+// ---------------------------------------------------------------------------
+console.log("bible: Telegram group -> supergroup migration");
+const OLD_GROUP_CHAT = "-512345678";
+const NEW_SUPERGROUP_CHAT = "-1003999888777";
+const migKv = kv();
+const migEnv = wenv({
+  STATE: migKv,
+  BIBLE_CHAT_ID: OLD_GROUP_CHAT,
+  RUN_KEY: "k",
+  TELEGRAM_WEBHOOK_SECRET: "wh_secret_123",
+  BIBLE_REQUIRED_READERS: "2",
+});
+await saveBibleState(migEnv, { version: "NLT", current: { book: "EXO", chapter: 2 }, queue: ["LEV"], hasStarted: true });
+
+// Wrap fetch mock so OLD_GROUP_CHAT returns Telegram's real 400 migrate_to_chat_id response
+const prevMockFetch = globalThis.fetch;
+globalThis.fetch = async (url, init = {}) => {
+  const s = String(url);
+  if (s.endsWith("/sendMessage") && init.body) {
+    const body = JSON.parse(init.body);
+    if (String(body.chat_id) === OLD_GROUP_CHAT) {
+      network.push({ url: s, body: init.body });
+      return new Response(JSON.stringify({
+        ok: false,
+        error_code: 400,
+        description: "Bad Request: group chat was upgraded to a supergroup chat",
+        parameters: { migrate_to_chat_id: Number(NEW_SUPERGROUP_CHAT) },
+      }), { status: 400, headers: { "content-type": "application/json" } });
+    }
+  }
+  return prevMockFetch(url, init);
+};
+
+network.length = 0;
+const migRun = await runBible(migEnv, { log: () => {}, deps: { now: () => Date.parse("2026-12-28T23:00:00Z") } });
+const migSends = network.filter((n) => n.url.endsWith("/sendMessage")).map((n) => JSON.parse(n.body).chat_id);
+check("supergroup migration error auto-saves new chat id and retries immediately",
+  [migRun.delivered, migSends],
+  [true, [OLD_GROUP_CHAT, NEW_SUPERGROUP_CHAT]]);
+
+// Reaction webhook from the upgraded supergroup chat id is accepted
+const migRxRes = await (await worker.fetch(whReq({
+  message_reaction: {
+    chat: { id: Number(NEW_SUPERGROUP_CHAT) },
+    message_id: migRun.messageIds[0],
+    user: { id: 3003, is_bot: false },
+    old_reaction: [],
+    new_reaction: [{ type: "emoji", emoji: "❤️" }],
+  },
+}), migEnv)).json();
+check("webhook accepts reactions from migrated supergroup chat id", migRxRes.handled, true);
+
+// Status page notes migration without leaking either chat id
+const migStatus = await (await worker.fetch(new Request("https://x/"), migEnv)).text();
+check("status page reports supergroup migration without leaking chat ids",
+  [migStatus.includes("bible chat : configured (migrated to supergroup)"),
+    migStatus.includes(OLD_GROUP_CHAT), migStatus.includes(NEW_SUPERGROUP_CHAT)],
+  [true, false, false]);
+
+// Changing BIBLE_CHAT_ID invalidates old migration mapping
+const differentChatEnv = wenv({ STATE: migKv, BIBLE_CHAT_ID: BIBLE_CHAT });
+const diffStatus = await (await worker.fetch(new Request("https://x/"), differentChatEnv)).text();
+check("changing BIBLE_CHAT_ID ignores stale migration mapping",
+  diffStatus.includes("bible chat : configured\n"), true);
+
+// /bible POST action=deliver sends once, sets awaiting gate, and blocks duplicate sends same day
+const delEnv = wenv({ STATE: kv(), BIBLE_CHAT_ID: BIBLE_CHAT, RUN_KEY: "k", BIBLE_REQUIRED_READERS: "2" });
+await saveBibleState(delEnv, { version: "NLT", current: { book: "EXO", chapter: 2 }, queue: ["LEV"], hasStarted: true });
+network.length = 0;
+const del1 = await (await worker.fetch(bibleForm({ key: "k", action: "deliver" }), delEnv)).json();
+const del2 = await (await worker.fetch(bibleForm({ key: "k", action: "deliver" }), delEnv)).json();
+check("/bible deliver posts chapter, sets awaiting gate on it, and prevents double-send same day",
+  [del1.ok, del1.delivered, del1.state.current, del1.state.awaiting.chapter, del1.state.awaiting.completed,
+    del2.ok, del2.delivered, del2.status],
+  [true, true, { book: "EXO", chapter: 3 }, 2, false, true, false, "already_delivered"]);
 
 globalThis.fetch = realFetch;
 

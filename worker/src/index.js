@@ -21,7 +21,7 @@ import { bookByCode } from "./bible-books.js";
 import {
   runBible,
   getBibleState,
-  bibleChatId,
+  resolveBibleChatId,
   recordReactionUpdate,
   uniqueReaderCount,
   requiredReaders,
@@ -165,7 +165,10 @@ async function status(env) {
   }
   let bibleChat;
   try {
-    bibleChat = bibleChatId(env) ? "configured" : "not set (bible reading off)";
+    const resolved = await resolveBibleChatId(env);
+    bibleChat = resolved.chatId
+      ? (resolved.migrated ? "configured (migrated to supergroup)" : "configured")
+      : "not set (bible reading off)";
   } catch (err) {
     bibleChat = `PROBLEM: ${err.message}`;
   }

@@ -1,7 +1,8 @@
 import React from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 
 const BOOK_SPRING = { type: "spring", stiffness: 360, damping: 28, mass: 0.9 };
+const SETTLE_SPRING = { type: "spring", stiffness: 250, damping: 20, mass: 0.95 };
 
 /**
  * A 3D multi-face upright clothbound Bible volume standing on an oak shelf.
@@ -17,6 +18,7 @@ export function ShelfBook3D({
   isCurrent = false,
   isPending = false,
   slipText = null,
+  settleOrder = -1,
   enableLayout = true,
   hiddenForFlight = false,
   justReturned = false,
@@ -24,6 +26,8 @@ export function ShelfBook3D({
   buttonRef,
 }) {
   const restRotateZ = isPending ? -4.5 : 0;
+  const isSettling = settleOrder >= 0;
+  const settleDelay = isSettling ? Math.min(settleOrder * 0.06, 0.36) : 0;
 
   return (
     <motion.button
@@ -35,10 +39,11 @@ export function ShelfBook3D({
         "shelf-book-3d" +
         (isCurrent ? " is-current" : "") +
         (isPending ? " is-pending" : "") +
+        (isSettling ? " is-settling" : "") +
         (justReturned ? " just-returned" : "")
       }
       aria-label={ariaLabel}
-      title={titleAttr}
+      title={titleAttr || undefined}
       style={{
         "--book-bg": book.bg,
         "--book-cover": book.cover,
@@ -50,15 +55,16 @@ export function ShelfBook3D({
       }}
       initial={false}
       animate={{
+        marginLeft: isPending ? 10 : 0,
         rotateZ: restRotateZ,
         rotateY: 0,
         y: 0,
-        z: 0,
+        scaleX: isSettling ? [1, 1.035, 0.992, 1] : 1,
+        scaleY: isSettling ? [1, 0.96, 1.015, 1] : 1,
         opacity: 1,
       }}
       whileHover={{
         y: -11,
-        z: 24,
         rotateY: -22,
         rotateZ: isPending ? -1.5 : 0,
       }}
@@ -66,7 +72,18 @@ export function ShelfBook3D({
         scale: 0.97,
         y: -5,
       }}
-      transition={BOOK_SPRING}
+      transition={
+        isSettling
+          ? {
+              marginLeft: { ...SETTLE_SPRING, delay: settleDelay },
+              rotateZ: { ...SETTLE_SPRING, delay: settleDelay },
+              scaleX: { duration: 0.44, times: [0, 0.42, 0.76, 1], delay: settleDelay, ease: "easeOut" },
+              scaleY: { duration: 0.44, times: [0, 0.42, 0.76, 1], delay: settleDelay, ease: "easeOut" },
+              layout: { ...SETTLE_SPRING, delay: settleDelay },
+              default: BOOK_SPRING,
+            }
+          : BOOK_SPRING
+      }
       onClick={(e) => onClick(book, e.currentTarget)}
     >
       {/* 3D Top Face: Cream parchment page block recessed inside hardcover overhang */}
@@ -82,12 +99,22 @@ export function ShelfBook3D({
       {/* Optional crimson silk bookmark ribbon on active ("Next up") book */}
       {isCurrent && <span className="shelf-ribbon" aria-hidden="true" />}
 
-      {/* Optional ivory bookmark slip on unsaved new picks */}
-      {slipText && (
-        <span className="shelf-slip" aria-hidden="true">
-          {slipText}
-        </span>
-      )}
+      {/* Optional ivory bookmark slip on unsaved new picks — lifts & fades smoothly on save */}
+      <AnimatePresence>
+        {slipText && (
+          <motion.span
+            key="slip"
+            className="shelf-slip"
+            aria-hidden="true"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12, scale: 0.9 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {slipText}
+          </motion.span>
+        )}
+      </AnimatePresence>
 
       {/* Front Spine Face */}
       <span className="book-face-spine">

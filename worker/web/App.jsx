@@ -2,6 +2,23 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from "react"
 import { MotionConfig } from "motion/react";
 import { ShelfBook3D, EmptyBookSlot } from "./components/ShelfBook3D.jsx";
 import { FlyingBookOverlay } from "./components/FlyingBookOverlay.jsx";
+import BlurText from "./components/BlurText.jsx";
+import ShinyText from "./components/ShinyText.jsx";
+import SpotlightCard from "./components/SpotlightCard.jsx";
+import WarmTooltip, { WarmTooltipGroup } from "./components/WarmTooltip.jsx";
+import Counter from "./components/Counter.jsx";
+import GlideSelect from "./components/GlideSelect.jsx";
+import FoldSend from "./components/FoldSend.jsx";
+import SwipeToast from "./components/SwipeToast.jsx";
+import Grainient from "./components/Grainient.jsx";
+import SideRays from "./components/SideRays.jsx";
+
+const DAY_TEA_COLORS = ["#faf4e8", "#f0e1c6", "#e0c195", "#c8955e", "#f5ead6"];
+const NIGHT_TEA_COLORS = ["#14100d", "#241913", "#3a2518", "#1b2638", "#171318"];
+
+function themeForHour(hour) {
+  return hour >= 7 && hour < 18 ? "light" : "dark";
+}
 
 function countAwaitingReaders(awaiting) {
   if (!awaiting || !awaiting.readersByMsg) return 0;
@@ -20,6 +37,10 @@ function reducedMotionEnabled() {
 
 export function App({ boot }) {
   const bookMap = useMemo(() => new Map(boot.books.map((b) => [b.code, b])), [boot.books]);
+  const sectionMap = useMemo(
+    () => new Map((boot.sections || []).map((s) => [s.id, s.label])),
+    [boot.sections],
+  );
 
   // Group all 66 books into the 4 canonical bookcase rows:
   //   Row 1 & Row 2 = Old Testament
@@ -51,9 +72,45 @@ export function App({ boot }) {
 
   const [version, setVersion] = useState(boot.state.version || "NLT");
   const [runKey, setRunKey] = useState("");
-  const [busy, setBusy] = useState(null); // "save" | "preview" | "mark_read" | "webhook" | null
-  const [feedback, setFeedback] = useState(null); // { message, kind }
+  const [busy, setBusy] = useState(null); // "save" | "preview" | "deliver" | null
+  const [toast, setToast] = useState(null); // { id, title, description, kind }
+  const toastSeq = useRef(0);
   const [previewData, setPreviewData] = useState(null);
+
+  // Adaptive local-time theme: 7:00 AM -> Light (Sunlight), 6:00 PM -> Dark (Moonlight)
+  const [themePref, setThemePref] = useState("auto"); // "auto" | "light" | "dark"
+  const [autoTheme, setAutoTheme] = useState(() => themeForHour(new Date().getHours()));
+  const activeTheme = themePref === "auto" ? autoTheme : themePref;
+  const isDark = activeTheme === "dark";
+
+  useEffect(() => {
+    const syncClock = () => setAutoTheme(themeForHour(new Date().getHours()));
+    syncClock();
+    const timer = setInterval(syncClock, 30_000);
+    document.addEventListener("visibilitychange", syncClock);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncClock);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = activeTheme;
+  }, [activeTheme]);
+
+  const cycleThemePref = useCallback(() => {
+    setThemePref((cur) => (cur === "auto" ? (autoTheme === "light" ? "dark" : "light") : cur === "dark" ? "light" : "auto"));
+  }, [autoTheme]);
+
+  const showToast = useCallback((title, description, kind = "ok") => {
+    toastSeq.current += 1;
+    setToast({ id: toastSeq.current, title, description, kind });
+  }, []);
+
+  const versionOptions = useMemo(
+    () => boot.versions.map((v) => ({ value: v.code, label: v.name, tag: v.code })),
+    [boot.versions],
+  );
 
   // Top queue shelf scroll arrows
   const trackRef = useRef(null);
@@ -69,6 +126,10 @@ export function App({ boot }) {
   const [hiddenQueueCodes, setHiddenQueueCodes] = useState(() => new Set());
   const [hiddenLibraryCodes, setHiddenLibraryCodes] = useState(() => new Set());
   const [returnedCode, setReturnedCode] = useState(null);
+  const [settlingOrder, setSettlingOrder] = useState(() => new Map());
+  const settleTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(settleTimerRef.current), []);
 
   const booksInQueue = useMemo(() => {
     const set = new Set();
@@ -92,15 +153,27 @@ export function App({ boot }) {
   // Ordered items standing on the top Reading Queue Bookshelf (left -> right)
   const shelfItems = useMemo(() => {
     const items = [];
+    const seenCodes = new Map();
+    const stableKeyFor = (code) => {
+      const n = seenCodes.get(code) || 0;
+      seenCodes.set(code, n + 1);
+      return n === 0 ? `shelf-${code}` : `shelf-${code}-${n}`;
+    };
+    const labelFor = (b) => {
+      const sec = sectionMap.get(b.section);
+      return sec ? `${b.name} · ${sec}` : b.name;
+    };
+
     if (savedState.current && !pendingRemoveCurrent) {
       const b = bookMap.get(savedState.current.book);
       if (b) {
         items.push({
-          key: `current-${b.code}`,
+          key: stableKeyFor(b.code),
           kind: "current",
           book: b,
           foot: `Ch ${savedState.current.chapter}/${b.chapters}`,
-          titleAttr: `${b.name} · Next up (Chapter ${savedState.current.chapter} of ${b.chapters}) — click to return to library`,
+          tooltipText: labelFor(b),
+          tooltipBadge: `${b.chapters} ch`,
           isCurrent: true,
           isPending: false,
           slipText: null,
@@ -116,12 +189,13 @@ export function App({ boot }) {
       visibleSavedPos++;
       const promoted = pendingRemoveCurrent && visibleSavedPos === 1;
       items.push({
-        key: `saved-${idx}-${b.code}`,
+        key: stableKeyFor(b.code),
         kind: "saved",
         queueIndex: idx,
         book: b,
         foot: promoted ? `Ch 1/${b.chapters}` : `#${visibleSavedPos}`,
-        titleAttr: `${b.name} · ${promoted ? "Next up after save" : `Queued #${visibleSavedPos}`} (${b.chapters} chapters) — click to return to library`,
+        tooltipText: labelFor(b),
+        tooltipBadge: `${b.chapters} ch`,
         isCurrent: promoted,
         isPending: false,
         slipText: null,
@@ -132,12 +206,13 @@ export function App({ boot }) {
       const b = bookMap.get(code);
       if (!b) return;
       items.push({
-        key: `pending-${b.code}`,
+        key: stableKeyFor(b.code),
         kind: "pending",
         pendingIndex: idx,
         book: b,
         foot: `${b.chapters} ch`,
-        titleAttr: `${b.name} · Unsaved pick +${idx + 1} — click to return to library`,
+        tooltipText: labelFor(b),
+        tooltipBadge: `${b.chapters} ch`,
         isCurrent: false,
         isPending: true,
         slipText: `+${idx + 1}`,
@@ -145,7 +220,7 @@ export function App({ boot }) {
     });
 
     return items;
-  }, [savedState, pendingRemoveCurrent, pendingRemovals, pendingBooks, bookMap]);
+  }, [savedState, pendingRemoveCurrent, pendingRemovals, pendingBooks, bookMap, sectionMap]);
 
   const updateRailArrows = useCallback(() => {
     const track = trackRef.current;
@@ -292,9 +367,10 @@ export function App({ boot }) {
     e.preventDefault();
     const key = runKey.trim();
     if (!key) {
-      setFeedback({ message: "Please enter RUN_KEY to save changes.", kind: "err" });
+      showToast("Passcode required", "Please enter passcode to save changes.", "err");
       return;
     }
+    const newlySaved = [...pendingBooks];
     setBusy("save");
     try {
       const res = await fetch("/bible", {
@@ -304,24 +380,42 @@ export function App({ boot }) {
           action: "save",
           key,
           version,
-          books: pendingBooks.join(","),
+          books: newlySaved.join(","),
           removeIndices: [...pendingRemovals].join(","),
           removeCurrent: pendingRemoveCurrent ? "1" : "",
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ message: data.error || "Could not save changes.", kind: "err" });
+        showToast("Could not save", data.error || "Could not save changes.", "err");
         return;
       }
+
+      const shouldAnimateSettle = newlySaved.length > 0 && !reducedMotionEnabled();
+
+      if (shouldAnimateSettle) {
+        const orderMap = new Map(newlySaved.map((code, idx) => [code, idx]));
+        setSettlingOrder(orderMap);
+      }
+
       setSavedState(data.state);
       setVersion(data.state.version);
       setPendingBooks([]);
       setPendingRemovals(new Set());
       setPendingRemoveCurrent(false);
-      setFeedback({ message: data.message || "Saved Bible reading shelf and version.", kind: "ok" });
+
+      if (shouldAnimateSettle) {
+        const settleDurationMs = 520 + Math.min((newlySaved.length - 1) * 60, 360);
+        clearTimeout(settleTimerRef.current);
+        await new Promise((resolve) => {
+          settleTimerRef.current = setTimeout(resolve, settleDurationMs);
+        });
+        setSettlingOrder(new Map());
+      }
+
+      showToast("Bookshelf updated", "", "ok");
     } catch (err) {
-      setFeedback({ message: "Network error: " + (err.message || err), kind: "err" });
+      showToast("Network error", String(err.message || err), "err");
     } finally {
       setBusy(null);
     }
@@ -330,7 +424,7 @@ export function App({ boot }) {
   const handlePreview = async () => {
     const key = runKey.trim();
     if (!key) {
-      setFeedback({ message: "Please enter RUN_KEY to preview the next chapter.", kind: "err" });
+      showToast("Passcode required", "Please enter passcode to preview the next chapter.", "err");
       return;
     }
     setBusy("preview");
@@ -343,96 +437,73 @@ export function App({ boot }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ message: data.error || "Preview failed.", kind: "err" });
+        showToast("Preview failed", data.error || "Preview failed.", "err");
         return;
       }
       setPreviewData(data);
-      setFeedback({ message: "Preview ready (nothing posted, chapter not advanced).", kind: "ok" });
+      showToast("Preview ready", "Nothing posted and chapter was not advanced.", "ok");
     } catch (err) {
-      setFeedback({ message: "Preview failed: " + (err.message || err), kind: "err" });
+      showToast("Preview failed", String(err.message || err), "err");
     } finally {
       setBusy(null);
     }
   };
 
-  const handleMarkRead = async () => {
+  const handleDeliverNow = async () => {
     const key = runKey.trim();
     if (!key) {
-      setFeedback({ message: "Please enter RUN_KEY to mark the current chapter read.", kind: "err" });
-      return;
+      const msg = "Please enter passcode to send today's chapter.";
+      showToast("Passcode required", msg, "err");
+      throw new Error(msg);
     }
-    setBusy("mark_read");
+    setBusy("deliver");
     try {
       const res = await fetch("/bible", {
         method: "POST",
         headers: { Accept: "application/json" },
-        body: new URLSearchParams({ action: "mark_read", key }),
+        body: new URLSearchParams({ action: "deliver", key }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ message: data.error || "Could not mark chapter read.", kind: "err" });
-        return;
+        const msg = data.error || "Delivery failed.";
+        const err = new Error(msg);
+        err._toasted = true;
+        showToast("Delivery failed", msg, "err");
+        throw err;
       }
-      setSavedState(data.state);
-      setFeedback({ message: data.message || "Marked current chapter read.", kind: "ok" });
+      if (data.state) setSavedState(data.state);
+      showToast(
+        data.delivered ? "Chapter delivered" : "Nothing sent",
+        data.message || "Delivery completed.",
+        "ok",
+      );
     } catch (err) {
-      setFeedback({ message: "Network error: " + (err.message || err), kind: "err" });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleSetupWebhook = async () => {
-    const key = runKey.trim();
-    if (!key) {
-      setFeedback({ message: "Please enter RUN_KEY to register the Telegram webhook.", kind: "err" });
-      return;
-    }
-    setBusy("webhook");
-    try {
-      const res = await fetch("/bible", {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new URLSearchParams({ action: "setup_webhook", key }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({ message: data.error || "Webhook registration failed.", kind: "err" });
-        return;
+      if (!err._toasted) {
+        showToast("Delivery failed", String(err.message || err), "err");
       }
-      setFeedback({ message: data.message || "Telegram reaction webhook registered.", kind: "ok" });
-    } catch (err) {
-      setFeedback({ message: "Network error: " + (err.message || err), kind: "err" });
+      throw err;
     } finally {
       setBusy(null);
     }
   };
 
   const removedCount = pendingRemovals.size + (pendingRemoveCurrent ? 1 : 0);
-  const pillParts = [];
-  if (pendingBooks.length) pillParts.push(`+${pendingBooks.length} to shelve`);
-  if (removedCount) pillParts.push(`-${removedCount} to remove`);
+  const keptQueued = savedState.queue.length - pendingRemovals.size;
 
-  const summaryParts = [];
+  let nextChapterSummary = "No active book yet";
   if (savedState.current && !pendingRemoveCurrent) {
     const cur = bookMap.get(savedState.current.book);
-    summaryParts.push(`Next chapter: ${cur ? cur.name : savedState.current.book} ${savedState.current.chapter}`);
+    nextChapterSummary = `Next chapter: ${cur ? cur.name : savedState.current.book} ${savedState.current.chapter}`;
   } else {
     const firstKept = savedState.queue.find((_, idx) => !pendingRemovals.has(idx));
     if (firstKept) {
       const b = bookMap.get(firstKept);
-      summaryParts.push(`Next after save: ${b ? b.name : firstKept} 1`);
-    } else {
-      summaryParts.push("No active book yet");
+      nextChapterSummary = `Next after save: ${b ? b.name : firstKept} 1`;
     }
   }
-  const keptQueued = savedState.queue.length - pendingRemovals.size;
-  summaryParts.push(`${keptQueued} saved on shelf`);
-  if (removedCount) summaryParts.push(`${removedCount} pending removal`);
-  if (pendingBooks.length) {
-    const names = pendingBooks.map((c, i) => `${i + 1}. ${bookMap.get(c)?.name || c}`).join(" → ");
-    summaryParts.push(`Adding: ${names}`);
-  }
+  const addingNames = pendingBooks.length
+    ? pendingBooks.map((c, i) => `${i + 1}. ${bookMap.get(c)?.name || c}`).join(" → ")
+    : "";
 
   const awaiting = savedState.awaiting;
   const awaitingBook = awaiting ? bookMap.get(awaiting.book) : null;
@@ -465,21 +536,33 @@ export function App({ boot }) {
                         }}
                       />
                     ) : (
-                      <ShelfBook3D
+                      <WarmTooltip
                         key={book.code}
-                        book={book}
-                        foot={`${book.chapters} ch`}
-                        ariaLabel={`Add ${book.name} to reading bookshelf`}
-                        titleAttr={`${book.name} (${sec.label} · ${book.chapters} chapters) — click to move onto reading bookshelf`}
-                        enableLayout={false}
-                        hiddenForFlight={hiddenLibraryCodes.has(book.code)}
-                        justReturned={returnedCode === book.code}
-                        onClick={handleSelectBook}
-                        buttonRef={(node) => {
-                          if (node) libraryRefs.current.set(book.code, node);
-                          else libraryRefs.current.delete(book.code);
-                        }}
-                      />
+                        content={`${book.name} · ${sec.label}`}
+                        shortcut={`${book.chapters} ch`}
+                        side="top"
+                        surfaceColor="#2b1e14"
+                        inkColor="#fbf6ea"
+                        size="sm"
+                        radius={9}
+                        gap={22}
+                        disabled={hiddenLibraryCodes.has(book.code)}
+                      >
+                        <ShelfBook3D
+                          book={book}
+                          foot={`${book.chapters} ch`}
+                          ariaLabel={`Add ${book.name} to reading bookshelf`}
+                          titleAttr=""
+                          enableLayout={false}
+                          hiddenForFlight={hiddenLibraryCodes.has(book.code)}
+                          justReturned={returnedCode === book.code}
+                          onClick={handleSelectBook}
+                          buttonRef={(node) => {
+                            if (node) libraryRefs.current.set(book.code, node);
+                            else libraryRefs.current.delete(book.code);
+                          }}
+                        />
+                      </WarmTooltip>
                     ),
                   )}
                 </div>
@@ -497,315 +580,538 @@ export function App({ boot }) {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="wrap">
-        <header>
-          <div>
-            <div className="eyebrow">Under Father&apos;s Wings As One</div>
-            <h1>Bible Reading Library</h1>
-            <p className="subtitle">
-              Daily at {boot.slotsLabel} · {boot.lastRunText}
-            </p>
-          </div>
-          <nav className="nav-links">
-            <a href="/">Status</a>
-            <a href="/run">Devotional Run</a>
-          </nav>
-        </header>
+      <WarmTooltipGroup delay={240} warmWindow={460} travel={260} lean={6}>
+        {/* Calm Tea-Session Backdrop: Steeping Tea Watercolor (Grainient) + Window Sunlight/Moonlight (SideRays) */}
+        <div className={`tea-atmosphere ${isDark ? "is-night" : "is-day"}`} aria-hidden="true">
+          <Grainient
+            className="tea-grainient"
+            colors={isDark ? NIGHT_TEA_COLORS : DAY_TEA_COLORS}
+            type="radial"
+            angle={42}
+            bands={1.4}
+            speed={isDark ? 0.36 : 0.44}
+            flow={0.85}
+            scale={1.18}
+            softness={1}
+            silk={0.44}
+            grainAmount={isDark ? 0.05 : 0.055}
+            grainSize={1.35}
+            grainAnimated={false}
+            contrast={isDark ? 0.96 : 0.88}
+            saturation={isDark ? 0.86 : 0.78}
+            interactive
+            stir={1.2}
+            clickSwirl
+            intro
+            lightMode={false}
+          />
+          <SideRays
+            className="tea-window-rays"
+            rayColor1={isDark ? "#b8d2f6" : "#ffdb8a"}
+            rayColor2={isDark ? "#e7c496" : "#fff6dc"}
+            blend={isDark ? 0.28 : 0.46}
+            origin="top-right"
+            speed={isDark ? 0.65 : 0.85}
+            intensity={isDark ? 1.5 : 1.65}
+            spread={2.35}
+            density={5.2}
+            sharpness={0.34}
+            tilt={-8}
+            falloff={1.35}
+            glow={isDark ? 0.9 : 1.0}
+            saturation={isDark ? 0.9 : 1.0}
+            dust={0.44}
+            followMouse
+            mouseInfluence={0.34}
+            intro
+            lightMode={false}
+            opacity={isDark ? 0.78 : 0.74}
+          />
+        </div>
 
-        {!boot.hasBibleChat && (
-          <div className="banner banner-warn">
-            BIBLE_CHAT_ID secret is not set on the Worker yet — queue changes will save, and daily
-            delivery will activate once BIBLE_CHAT_ID is added.
-          </div>
-        )}
-        {!boot.hasRunKey && (
-          <div className="banner banner-warn">
-            RUN_KEY secret is not set on the Worker — saving changes is disabled until RUN_KEY is
-            configured.
-          </div>
-        )}
-
-        {/* TOP: Reading Queue Oak Bookshelf */}
-        <section className="card" aria-label="Reading bookshelf queue">
-          <div className="section-head">
-            <h2 className="section-title">
-              Reading Bookshelf
-              <span className="pill pill-accent" id="version-pill">
-                {savedState.version}
-              </span>
-              {pillParts.length > 0 && (
-                <span className="pill pill-pending" id="pending-pill">
-                  {pillParts.join(" · ")}
-                </span>
-              )}
-            </h2>
-            <div className="queue-controls">
-              <button
-                type="button"
-                className="rail-btn"
-                id="rail-left"
-                aria-label="Scroll bookshelf left"
-                disabled={!canScrollLeft}
-                onClick={() => trackRef.current?.scrollBy({ left: -240, behavior: "smooth" })}
-              >
-                &lsaquo;
-              </button>
-              <button
-                type="button"
-                className="rail-btn"
-                id="rail-right"
-                aria-label="Scroll bookshelf right"
-                disabled={!canScrollRight}
-                onClick={() => trackRef.current?.scrollBy({ left: 240, behavior: "smooth" })}
-              >
-                &rsaquo;
-              </button>
-            </div>
-          </div>
-
-          {awaiting && (
-            <div
-              className={"gate-bar " + (awaiting.completed ? "is-ready" : "is-waiting")}
-              id="gate-bar"
-            >
-              <span id="gate-text">
-                {awaiting.completed
-                  ? awaiting.overridden
-                    ? `Marked read (override): ${awaitingLabel} — next chapter ready at 5:30 PM.`
-                    : `Both read ${awaitingLabel} (${awaitingReacted}/${boot.requiredReaders} reacted) — next chapter ready at 5:30 PM.`
-                  : `Waiting on ${awaitingLabel} (${awaitingReacted}/${boot.requiredReaders} reacted) — next chapter held until both react.`}
-              </span>
-              {!awaiting.completed && (
-                <button
-                  type="button"
-                  className="gate-btn"
-                  id="mark-read-btn"
-                  disabled={!boot.hasRunKey || busy !== null}
-                  onClick={handleMarkRead}
-                >
-                  Mark as Read
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="bookshelf-cabinet">
-            <div className="shelf-alcove">
-              <div className="shelf-lamp-glow" aria-hidden="true" />
-              <div
-                className="queue-track"
-                id="queue-track"
-                ref={trackRef}
-                tabIndex={0}
-                aria-live="polite"
-                onScroll={updateRailArrows}
-              >
-                {shelfItems.length === 0 ? (
-                  <div className="q-empty">
-                    Your reading shelf is empty — pull any volume from the Bible bookcase below to
-                    line up your reading order.
-                  </div>
-                ) : (
-                  shelfItems.map((item) => (
-                    <ShelfBook3D
-                      key={item.key}
-                      book={item.book}
-                      foot={item.foot}
-                      ariaLabel={`Return ${item.book.name} to Bible library`}
-                      titleAttr={item.titleAttr}
-                      isCurrent={item.isCurrent}
-                      isPending={item.isPending}
-                      slipText={item.slipText}
-                      enableLayout
-                      hiddenForFlight={hiddenQueueCodes.has(item.book.code)}
-                      onClick={(_, el) => handleRemoveShelfItem(item, el)}
-                      buttonRef={(node) => {
-                        if (node) queueRefs.current.set(item.book.code, node);
-                        else queueRefs.current.delete(item.book.code);
-                      }}
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-            <div className="oak-plank" aria-hidden="true" />
-          </div>
-
-          <div className="queue-footer">
-            <span id="queue-summary">{summaryParts.join(" · ")}</span>
-            <span className="footer-actions">
-              {removedCount > 0 && (
-                <button
-                  type="button"
-                  className="link-btn"
-                  id="undo-removals"
-                  onClick={() => {
-                    setPendingRemovals(new Set());
-                    setPendingRemoveCurrent(false);
-                  }}
-                >
-                  Undo removals ({removedCount})
-                </button>
-              )}
-              {pendingBooks.length > 0 && (
-                <button
-                  type="button"
-                  className="link-btn"
-                  id="clear-pending"
-                  onClick={() => setPendingBooks([])}
-                >
-                  Clear new picks
-                </button>
-              )}
-            </span>
-          </div>
-
-          <div className="shelf-controls-divider" />
-
-          <form id="bible-form" onSubmit={handleSave}>
-            <div className="controls-grid">
-              <div className="field">
-                <label htmlFor="version-select">Bible Translation</label>
-                <select
-                  id="version-select"
-                  name="version"
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                >
-                  {boot.versions.map((v) => (
-                    <option key={v.code} value={v.code}>
-                      {v.code} — {v.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="run-key">Run Key</label>
-                <input
-                  type="password"
-                  id="run-key"
-                  name="key"
-                  placeholder="Enter RUN_KEY to save"
-                  autoComplete="current-password"
-                  required
-                  value={runKey}
-                  onChange={(e) => setRunKey(e.target.value)}
+        <div className="wrap">
+          <header>
+            <div>
+              <div className="eyebrow">
+                <ShinyText
+                  text="Under Father's Wings As One"
+                  color={isDark ? "#d9aa56" : "#9a6f2a"}
+                  shineColor={isDark ? "#fff0c4" : "#f7e2a8"}
+                  speed={3.6}
+                  delay={2.2}
+                  shineWidth={34}
+                  softness={0.85}
                 />
               </div>
+              <h1>
+                <BlurText
+                  text="Bible Reading Library"
+                  trigger="load"
+                  animateBy="words"
+                  direction="top"
+                  delay={95}
+                  stepDuration={0.3}
+                  blur={8}
+                  distance={16}
+                />
+              </h1>
+              <p className="subtitle">Bible Queue Manager</p>
             </div>
-
-            <div className="actions">
-              <button
-                type="submit"
-                className="btn-primary"
-                id="submit-btn"
-                disabled={!boot.hasRunKey || busy !== null}
-              >
-                {busy === "save" ? "Saving..." : "Submit Changes"}
-              </button>
+            <nav className="nav-links">
               <button
                 type="button"
-                className="btn-secondary"
-                id="preview-btn"
-                disabled={!boot.hasRunKey || busy !== null}
-                onClick={handlePreview}
+                id="theme-toggle"
+                className="theme-pill"
+                onClick={cycleThemePref}
+                title="Adapts automatically at 7:00 AM (Sunlight) and 6:00 PM (Moonlight) local time — click to preview Day, Night, or Auto"
               >
-                {busy === "preview" ? "Loading Preview..." : "Preview Next Chapter"}
+                <span className="theme-pill-icon" aria-hidden="true">
+                  {isDark ? "☾" : "☀"}
+                </span>
+                <span>
+                  {themePref === "auto"
+                    ? isDark
+                      ? "Auto · Moonlight"
+                      : "Auto · Sunlight"
+                    : isDark
+                      ? "Moonlight"
+                      : "Sunlight"}
+                </span>
               </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                id="webhook-btn"
-                disabled={!boot.hasRunKey || !boot.hasWebhookSecret || busy !== null}
-                title={
-                  boot.hasWebhookSecret
-                    ? "Register Telegram reaction webhook"
-                    : "Set TELEGRAM_WEBHOOK_SECRET on Worker first"
-                }
-                onClick={handleSetupWebhook}
-              >
-                {busy === "webhook" ? "Registering..." : "Setup Reaction Webhook"}
-              </button>
-            </div>
-          </form>
+              <a href="/">Status</a>
+              <a href="/run">Devotional Run</a>
+            </nav>
+          </header>
 
-          {feedback && (
-            <div
-              id="feedback"
-              className={
-                "banner " +
-                (feedback.kind === "ok"
-                  ? "banner-ok"
-                  : feedback.kind === "err"
-                    ? "banner-err"
-                    : "")
-              }
-              style={{ marginTop: 12 }}
-            >
-              {feedback.message}
+          {!boot.hasBibleChat && (
+            <div className="banner banner-warn">
+              BIBLE_CHAT_ID secret is not set on the Worker yet — queue changes will save, and daily
+              delivery will activate once BIBLE_CHAT_ID is added.
+            </div>
+          )}
+          {!boot.hasRunKey && (
+            <div className="banner banner-warn">
+              RUN_KEY secret is not set on the Worker — saving changes is disabled until RUN_KEY is
+              configured.
             </div>
           )}
 
-          {previewData && (
-            <div id="preview-box" style={{ marginTop: 12 }}>
-              {previewData.logs?.length > 0 && (
-                <pre className="preview-log">{previewData.logs.join("\n")}</pre>
-              )}
-              {previewData.previews?.length > 0 ? (
-                previewData.previews.map((p, idx) => (
-                  <div key={idx}>
-                    <h3 style={{ margin: "12px 0 6px", fontSize: "0.95rem" }}>{p.label}</h3>
-                    {(p.messages || []).map((html, mi) => (
-                      <div
-                        key={mi}
-                        className="preview-msg"
-                        dangerouslySetInnerHTML={{ __html: html }}
+          {/* TOP: Reading Queue Oak Bookshelf */}
+          <SpotlightCard
+            className="card library-spotlight-card has-dropdown"
+            theme={isDark ? "dark" : "light"}
+            spotlightColor={isDark ? "#d6b06b" : "#b08338"}
+            intensity={isDark ? 0.16 : 0.22}
+            borderGlow={isDark ? 0.42 : 0.48}
+            spotlightSize={360}
+            aria-label="Reading bookshelf queue"
+          >
+            <div className="section-head">
+              <h2 className="section-title">
+                Reading Bookshelf
+                <span className="pill pill-accent" id="version-pill">
+                  <ShinyText
+                    text={savedState.version}
+                    color={isDark ? "#9ad3b7" : "#2c4c3e"}
+                    shineColor={isDark ? "#e6f8ef" : "#8bb8a2"}
+                    speed={2.8}
+                    delay={3}
+                    shineWidth={46}
+                    trigger="hover"
+                  />
+                </span>
+                {(pendingBooks.length > 0 || removedCount > 0) && (
+                  <span className="pill pill-pending" id="pending-pill">
+                    {pendingBooks.length > 0 && (
+                      <span className="pill-counter-chunk">
+                        +
+                        <Counter
+                          value={pendingBooks.length}
+                          fontSize={12}
+                          fontWeight={700}
+                          fade={0.16}
+                          duration={0.45}
+                          intro={false}
+                        />
+                        {" to shelve"}
+                      </span>
+                    )}
+                    {pendingBooks.length > 0 && removedCount > 0 && " · "}
+                    {removedCount > 0 && (
+                      <span className="pill-counter-chunk">
+                        -
+                        <Counter
+                          value={removedCount}
+                          fontSize={12}
+                          fontWeight={700}
+                          fade={0.16}
+                          duration={0.45}
+                          intro={false}
+                        />
+                        {" to remove"}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </h2>
+              <div className="queue-controls">
+                <button
+                  type="button"
+                  className="rail-btn"
+                  id="rail-left"
+                  aria-label="Scroll bookshelf left"
+                  disabled={!canScrollLeft}
+                  onClick={() => trackRef.current?.scrollBy({ left: -240, behavior: "smooth" })}
+                >
+                  &lsaquo;
+                </button>
+                <button
+                  type="button"
+                  className="rail-btn"
+                  id="rail-right"
+                  aria-label="Scroll bookshelf right"
+                  disabled={!canScrollRight}
+                  onClick={() => trackRef.current?.scrollBy({ left: 240, behavior: "smooth" })}
+                >
+                  &rsaquo;
+                </button>
+              </div>
+            </div>
+
+            {awaiting && (
+              <div
+                className={"gate-bar " + (awaiting.completed ? "is-ready" : "is-waiting")}
+                id="gate-bar"
+              >
+                <span id="gate-text" className="gate-text-inline">
+                  {awaiting.completed ? (
+                    awaiting.overridden ? (
+                      `Marked read (override): ${awaitingLabel} — next chapter ready at 5:30 PM.`
+                    ) : (
+                      <>
+                        Both read {awaitingLabel}{" "}
+                        <span className="gate-counter-group">
+                          (
+                          <Counter
+                            value={awaitingReacted}
+                            fontSize={13.5}
+                            fontWeight={600}
+                            fade={0.15}
+                            duration={0.5}
+                            intro={false}
+                          />
+                          /{boot.requiredReaders} reacted)
+                        </span>{" "}
+                        — next chapter ready at 5:30 PM.
+                      </>
+                    )
+                  ) : (
+                    <>
+                      Waiting on {awaitingLabel}{" "}
+                      <span className="gate-counter-group">
+                        (
+                        <Counter
+                          value={awaitingReacted}
+                          fontSize={13.5}
+                          fontWeight={600}
+                          fade={0.15}
+                          duration={0.5}
+                          intro={false}
+                        />
+                        /{boot.requiredReaders} reacted)
+                      </span>{" "}
+                      — next chapter held until both react in Telegram.
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+
+            <div className="bookshelf-cabinet">
+              <div className="shelf-alcove">
+                <div className="shelf-lamp-glow" aria-hidden="true" />
+                <div
+                  className="queue-track"
+                  id="queue-track"
+                  ref={trackRef}
+                  tabIndex={0}
+                  aria-live="polite"
+                  onScroll={updateRailArrows}
+                >
+                  {shelfItems.length === 0 ? (
+                    <div className="q-empty">
+                      Your reading shelf is empty — pull any volume from the Bible bookcase below to
+                      line up your reading order.
+                    </div>
+                  ) : (
+                    shelfItems.map((item) => (
+                      <WarmTooltip
+                        key={item.key}
+                        content={item.tooltipText}
+                        shortcut={item.tooltipBadge}
+                        side="top"
+                        surfaceColor="#2b1e14"
+                        inkColor="#fbf6ea"
+                        size="sm"
+                        radius={9}
+                        gap={item.isPending ? 36 : item.isCurrent ? 30 : 22}
+                        disabled={hiddenQueueCodes.has(item.book.code)}
+                      >
+                        <ShelfBook3D
+                          book={item.book}
+                          foot={item.foot}
+                          ariaLabel={`Return ${item.book.name} to Bible library`}
+                          titleAttr=""
+                          isCurrent={item.isCurrent}
+                          isPending={item.isPending}
+                          slipText={item.slipText}
+                          settleOrder={settlingOrder.has(item.book.code) ? settlingOrder.get(item.book.code) : -1}
+                          enableLayout
+                          hiddenForFlight={hiddenQueueCodes.has(item.book.code)}
+                          onClick={(_, el) => handleRemoveShelfItem(item, el)}
+                          buttonRef={(node) => {
+                            if (node) queueRefs.current.set(item.book.code, node);
+                            else queueRefs.current.delete(item.book.code);
+                          }}
+                        />
+                      </WarmTooltip>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="oak-plank" aria-hidden="true" />
+            </div>
+
+            <div className="queue-footer">
+              <span id="queue-summary" className="queue-summary-inline">
+                <span>{nextChapterSummary}</span>
+                {removedCount > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="counter-phrase">
+                      <Counter
+                        value={removedCount}
+                        fontSize={13.5}
+                        fontWeight={600}
+                        fade={0.16}
+                        duration={0.5}
+                        intro={false}
                       />
-                    ))}
-                  </div>
-                ))
-              ) : (
-                <div className="banner">Nothing queued to preview yet.</div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* BOTTOM: Unified 4-Row Oak Bible Library Bookcase (Top 2 = OT, Bottom 2 = NT) */}
-        <section className="card bookcase-card" aria-label="Complete Bible library bookcase">
-          <div className="section-head">
-            <h2 className="section-title">The Bible Bookcase</h2>
-            <span className="bookcase-legend">
-              Click any volume to move it onto your Reading Bookshelf
-            </span>
-          </div>
-
-          <div className="grand-bookcase">
-            {/* Old Testament (Rows 1 & 2) */}
-            <div className="testament-banner">
-              <span className="testament-title">Old Testament</span>
-              <span className="testament-count" id="ot-count">
-                {otRemaining} of 39 on shelf
+                      {" pending removal"}
+                    </span>
+                  </>
+                )}
+                {addingNames && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Adding: {addingNames}</span>
+                  </>
+                )}
+              </span>
+              <span className="footer-actions">
+                {removedCount > 0 && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    id="undo-removals"
+                    onClick={() => {
+                      setPendingRemovals(new Set());
+                      setPendingRemoveCurrent(false);
+                    }}
+                  >
+                    Undo removals ({removedCount})
+                  </button>
+                )}
+                {pendingBooks.length > 0 && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    id="clear-pending"
+                    onClick={() => setPendingBooks([])}
+                  >
+                    Clear new picks
+                  </button>
+                )}
               </span>
             </div>
-            <div id="ot-shelves">{otRows.map(renderLibraryRow)}</div>
 
-            {/* Carved Oak Testament Divider */}
-            <div className="testament-divider" aria-hidden="true" />
+            <div className="shelf-controls-divider" />
 
-            {/* New Testament (Rows 3 & 4) */}
-            <div className="testament-banner">
-              <span className="testament-title">New Testament</span>
-              <span className="testament-count" id="nt-count">
-                {ntRemaining} of 27 on shelf
+            <form id="bible-form" onSubmit={handleSave}>
+              <div className="controls-grid">
+                <div className="field">
+                  <label htmlFor="version-select">Bible Translation</label>
+                  <input type="hidden" name="version" value={version} />
+                  <GlideSelect
+                    className="library-glide-select"
+                    options={versionOptions}
+                    value={version}
+                    onChange={setVersion}
+                    placeholder="Choose translation"
+                    ariaLabel="Bible Translation"
+                    surfaceColor={isDark ? "#231a13" : "#fffdf8"}
+                    highlightColor={isDark ? "#38291d" : "#f3e6cf"}
+                    textColor={isDark ? "#f4ebdc" : "#241b13"}
+                    accentColor={isDark ? "#8dd0b0" : "#2c4c3e"}
+                    size="md"
+                    radius={8}
+                    menuWidth={340}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="run-key">Passcode</label>
+                  <input
+                    type="password"
+                    id="run-key"
+                    name="key"
+                    placeholder="Enter passcode to save"
+                    autoComplete="current-password"
+                    required
+                    value={runKey}
+                    onChange={(e) => setRunKey(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="actions">
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  id="submit-btn"
+                  disabled={!boot.hasRunKey || busy !== null}
+                >
+                  {busy === "save" ? "Saving..." : "Submit Changes"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  id="preview-btn"
+                  disabled={!boot.hasRunKey || busy !== null}
+                  onClick={handlePreview}
+                >
+                  {busy === "preview" ? "Loading Preview..." : "Preview Next Chapter"}
+                </button>
+                <FoldSend
+                  className="library-fold-send"
+                  onSend={handleDeliverNow}
+                  label="Send Today's Chapter"
+                  pendingLabel="Sending..."
+                  successLabel="Delivered!"
+                  retryLabel="Try again"
+                  background={isDark ? "#6b482c" : "#4a3220"}
+                  color="#fbf6ea"
+                  successColor="#9ae0be"
+                  errorColor="#f3a69c"
+                  width={196}
+                  height={40}
+                  radius={8}
+                  disabled={!boot.hasRunKey || !boot.hasBibleChat || (busy !== null && busy !== "deliver")}
+                />
+              </div>
+            </form>
+
+            {previewData && (
+              <div id="preview-box" style={{ marginTop: 12 }}>
+                {previewData.logs?.length > 0 && (
+                  <pre className="preview-log">{previewData.logs.join("\n")}</pre>
+                )}
+                {previewData.previews?.length > 0 ? (
+                  previewData.previews.map((p, idx) => (
+                    <div key={idx}>
+                      <h3 style={{ margin: "12px 0 6px", fontSize: "0.95rem" }}>{p.label}</h3>
+                      {(p.messages || []).map((html, mi) => (
+                        <div
+                          key={mi}
+                          className="preview-msg"
+                          dangerouslySetInnerHTML={{ __html: html }}
+                        />
+                      ))}
+                    </div>
+                  ))
+                ) : (
+                  <div className="banner">Nothing queued to preview yet.</div>
+                )}
+              </div>
+            )}
+          </SpotlightCard>
+
+          {/* BOTTOM: Unified 4-Row Oak Bible Library Bookcase (Top 2 = OT, Bottom 2 = NT) */}
+          <SpotlightCard
+            className="card bookcase-card library-spotlight-card"
+            theme={isDark ? "dark" : "light"}
+            spotlightColor={isDark ? "#c8b38a" : "#b08338"}
+            intensity={isDark ? 0.14 : 0.18}
+            borderGlow={isDark ? 0.36 : 0.42}
+            spotlightSize={420}
+            aria-label="Complete Bible library bookcase"
+          >
+            <div className="section-head">
+              <h2 className="section-title">The Bible Bookcase</h2>
+              <span className="bookcase-legend">
+                Click any volume to move it onto your Reading Bookshelf
               </span>
             </div>
-            <div id="nt-shelves">{ntRows.map(renderLibraryRow)}</div>
-          </div>
-        </section>
-      </div>
 
-      <FlyingBookOverlay flights={flights} onComplete={handleFlightComplete} />
+            <div className="grand-bookcase">
+              {/* Old Testament (Rows 1 & 2) */}
+              <div className="testament-banner">
+                <span className="testament-title">Old Testament</span>
+                <span className="testament-count" id="ot-count">
+                  <Counter
+                    value={otRemaining}
+                    fontSize={12.5}
+                    fontWeight={600}
+                    fade={0.16}
+                    duration={0.45}
+                    intro={false}
+                  />
+                  {" of 39 on shelf"}
+                </span>
+              </div>
+              <div id="ot-shelves">{otRows.map(renderLibraryRow)}</div>
+
+              {/* Carved Oak Testament Divider */}
+              <div className="testament-divider" aria-hidden="true" />
+
+              {/* New Testament (Rows 3 & 4) */}
+              <div className="testament-banner">
+                <span className="testament-title">New Testament</span>
+                <span className="testament-count" id="nt-count">
+                  <Counter
+                    value={ntRemaining}
+                    fontSize={12.5}
+                    fontWeight={600}
+                    fade={0.16}
+                    duration={0.45}
+                    intro={false}
+                  />
+                  {" of 27 on shelf"}
+                </span>
+              </div>
+              <div id="nt-shelves">{ntRows.map(renderLibraryRow)}</div>
+            </div>
+          </SpotlightCard>
+        </div>
+
+        <FlyingBookOverlay flights={flights} onComplete={handleFlightComplete} />
+
+        {toast && (
+          <SwipeToast
+            key={toast.id}
+            title={toast.title}
+            description={toast.description}
+            open
+            onClose={() => setToast(null)}
+            background={toast.kind === "err" ? "#4e211c" : "#243b30"}
+            color="#fbf8f1"
+            fuseColor={toast.kind === "err" ? "#e5897d" : "#d8ab54"}
+            width={380}
+            radius={11}
+            duration={5200}
+            closeButton
+          />
+        )}
+      </WarmTooltipGroup>
     </MotionConfig>
   );
 }

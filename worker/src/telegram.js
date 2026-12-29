@@ -147,7 +147,12 @@ async function call(method, token, payload) {
   try { body = await res.json(); } catch {
     throw new TelegramError(`Telegram sent a response we could not read (HTTP ${res.status}).`);
   }
-  if (!body.ok) throw new TelegramError(redact(`Telegram said: ${body.description}`, token));
+  if (!body.ok) {
+    const err = new TelegramError(redact(`Telegram said: ${body.description}`, token));
+    const migrated = body.parameters?.migrate_to_chat_id;
+    if (migrated !== undefined && migrated !== null) err.migrateToChatId = String(migrated);
+    throw err;
+  }
   return body.result;
 }
 
@@ -188,7 +193,8 @@ export async function postWithIds(token, chat, text, title, { pause = sleep } = 
     let result;
     try {
       result = await call("sendMessage", token, payload);
-    } catch {
+    } catch (err) {
+      if (err?.migrateToChatId) throw err;
       await pause(3000);
       result = await call("sendMessage", token, payload);
     }

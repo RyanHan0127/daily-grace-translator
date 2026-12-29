@@ -9,7 +9,7 @@ One Cloudflare Worker runs both daily jobs and hosts the management endpoints:
 17:30 Eastern ─▶ check reaction gate ─▶ fetch chapter (bolls.life) ─▶ post to BIBLE_CHAT_ID only + bible.com link
   (cron)         (bible-pipeline.js)         (bible.js)                  ▲
                                                                          └─ /telegram-webhook (message_reaction)
-/bible        ─▶ manage custom book queue, translation version, dry-run preview, override & webhook setup
+/bible        ─▶ manage custom book queue, translation version, dry-run preview & send today's chapter
 ```
 
 No server, no GitHub Actions, no mailbox. Logs stay private to the Cloudflare
@@ -24,12 +24,12 @@ account.
 | `src/site.js` | Reads the listing and the post from josephprince.org. A port of `local/fetch_web.py`. |
 | `src/text.js` | HTML tokenizer, whitespace and emphasis repair, the book-credit cut. Ports of the Python originals. |
 | `src/translate.js` | The translation brief, numbered paragraph markers, the Claude call (Anthropic SDK). |
-| `src/telegram.js` | `TELEGRAM_CHAT_ID` parsing, Telegram HTML formatting, splitting, `post`/`postWithIds`, and webhook registration. |
+| `src/telegram.js` | `TELEGRAM_CHAT_ID` parsing, Telegram HTML formatting, splitting, `post`/`postWithIds` (including `migrate_to_chat_id` detection), and webhook helpers. |
 | `src/bible-books.js` | Canonical 66-book Bible metadata (USFM codes, chapter counts) and version catalog. |
 | `src/bible.js` | Fetches a Bible chapter via `bolls.life`, cleans markup, formats for Telegram with a `bible.com` link. |
-| `src/bible-pipeline.js` | KV queue/chapter/reaction-gate state (`bible:*`), webhook reaction tracking, and idempotent daily delivery to `BIBLE_CHAT_ID` only. |
-| `src/bible-ui.js` | Serves the `/bible` HTML shell (bootstrapping live KV state + static assets) and handles authenticated `POST /bible` actions (`save`, `preview`, `mark_read`, `setup_webhook`). |
-| `web/` | React + Motion source for the 3D Ivory & Oak Bible Library (`/bible`), built with Vite into `public/bible-app/` (`npm run build:ui`). |
+| `src/bible-pipeline.js` | KV queue/chapter/reaction-gate state (`bible:*`), automatic supergroup migration persistence, webhook reaction tracking, and idempotent daily delivery to `BIBLE_CHAT_ID` only. |
+| `src/bible-ui.js` | Serves the `/bible` HTML shell (bootstrapping live KV state + static assets + initial local-time theme) and handles authenticated `POST /bible` actions (`save`, `preview`, `deliver`). |
+| `web/` | React + Motion + React Bits (`-JS-CSS`) source for the 3D Ivory & Oak Bible Library (`/bible`), built with Vite into `public/bible-app/` (`npm run build:ui`). |
 | `test/worker.test.mjs` | Offline tests: everything outside the Worker is faked, including Anthropic, `bolls.life`, and Telegram. |
 | `test/equivalence.mjs` | Checks the site reader against the Python one on saved real pages (kept out of the repo). |
 
@@ -62,6 +62,7 @@ Storage is the `STATE` KV namespace bound in `wrangler.toml`:
 | `bible:state` | Daily Bible reading state: active `{ book, chapter }`, queued books, selected translation (default `NLT`), and `awaiting` reaction gate (`messageIds`, hashed reader IDs, `completed`). |
 | `bible:delivered:<date>` | Idempotency marker for today's Bible chapter so 18:00/19:00 retries never double-post or double-advance. Kept 60 days. |
 | `bible:last-run` | Summary of the last Bible chapter sent. |
+| `bible:chat-migration` | Automatically saved supergroup chat id (bound to a hash of `BIBLE_CHAT_ID`) if Telegram upgrades the Bible group to a supergroup. |
 
 `<group>` is a hash of the language and chat id; neither a chat id nor the
 devotional is ever written to the log.
@@ -71,16 +72,18 @@ devotional is ever written to the log.
 `https://daily-grace-cron.dailygrace.workers.dev` reports configuration and
 the last run (for both Daily Grace and Bible reading), and triggers nothing.
 
-`/bible` hosts the React + Motion 3D Ivory & Oak Bible Library: a Reading
-Bookshelf above a 4-row fixed-width oak bookcase divided into all 10 canonical
-Bible sections (top 2 rows Old Testament, bottom 2 rows New Testament). Click
-any book to fly it onto the Reading Bookshelf (leaving its empty slot behind),
-click any queued book to return it, select a Bible version (default `NLT`), and
-enter `RUN_KEY` to save (or click **Preview Next Chapter** for a dry run). Once
-a chapter is sent, the Worker waits quietly for both readers
-(`BIBLE_REQUIRED_READERS`, default 2) to react with any emoji via
-`/telegram-webhook` before sending the next chapter the following day (with a
-manual **Mark as Read** override and **Setup Reaction Webhook** button).
+`/bible` hosts the React + Motion + React Bits 3D Ivory & Oak Bible Library:
+a Reading Bookshelf above a 4-row oak bookcase divided into all 10 canonical
+Bible sections (top 2 rows Old Testament, bottom 2 rows New Testament), set
+over an interactive steeping-tea watercolor (`Grainient`) and window ray
+(`SideRays`) backdrop that adapts automatically to local time (**Sunlight** at
+7:00 AM, **Moonlight** at 6:00 PM). Click any book to fly it onto the Reading
+Bookshelf (leaving its empty slot behind), click any queued book to return it,
+pick a Bible translation (default `NLT`), and enter the **Passcode** (`RUN_KEY`)
+to **Submit Changes**, **Preview Next Chapter**, or **Send Today's Chapter**.
+Once a chapter is sent, the Worker waits quietly for both readers
+(`BIBLE_REQUIRED_READERS`, default 2) to react with any emoji in Telegram via
+`/telegram-webhook` before sending the next chapter the following day.
 
 `/run` is a form, behind `RUN_KEY`: **Test** runs the whole job without
 posting and shows each group's message (and checks the bot can reach each
@@ -97,7 +100,7 @@ Workers** template (Account resources: your account; no zone policy needed).
 cd worker
 npm install
 npm run build:ui                          # rebuild React + Motion 3D UI into public/bible-app/
-npm test                                  # 129 offline checks
+npm test                                  # 132 offline checks
 CLOUDFLARE_API_TOKEN=... npx wrangler@4.40.0 deploy
 ```
 

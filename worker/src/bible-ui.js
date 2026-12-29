@@ -5,8 +5,7 @@
  * Serves a lean HTML shell with live KV bootstrap data (`window.__BIBLE_BOOTSTRAP__`)
  * and loads the Vite-built React + Motion 3D Ivory & Oak Library bundle from
  * Cloudflare Workers Static Assets (`/bible-app/*`), while handling all
- * authenticated POST /bible API actions (`save`, `preview`, `mark_read`,
- * `setup_webhook`).
+ * authenticated POST /bible API actions (`save`, `preview`, `deliver`).
  */
 
 import { BIBLE_BOOKS, BIBLE_VERSIONS, BIBLE_SECTIONS, sectionForBookId, bookByCode } from "./bible-books.js";
@@ -14,12 +13,10 @@ import {
   getBibleState,
   saveBibleState,
   applyBibleUpdate,
-  markAwaitingRead,
   requiredReaders,
   runBible,
   BIBLE_LAST_RUN_KEY,
 } from "./bible-pipeline.js";
-import { setWebhook, getWebhookInfo } from "./telegram.js";
 import { BIBLE_APP_JS, BIBLE_APP_CSS } from "./bible-assets.js";
 
 const esc = (s) =>
@@ -114,7 +111,7 @@ function bookStyleMeta(book) {
   };
 }
 
-function renderHtml(state, lastRun, { hasRunKey, hasBibleChat, hasWebhookSecret, requiredCount, slotsLabel }) {
+function renderHtml(state, lastRun, { hasRunKey, hasBibleChat, requiredCount, slotsLabel }) {
   const lastRunText = lastRun
     ? `Last sent: ${lastRun.reference} (${lastRun.version}) on ${lastRun.date}`
     : "No chapter delivered yet";
@@ -124,7 +121,6 @@ function renderHtml(state, lastRun, { hasRunKey, hasBibleChat, hasWebhookSecret,
     requiredReaders: requiredCount,
     hasRunKey,
     hasBibleChat,
-    hasWebhookSecret,
     slotsLabel,
     lastRunText,
     sections: BIBLE_SECTIONS,
@@ -145,6 +141,7 @@ function renderHtml(state, lastRun, { hasRunKey, hasBibleChat, hasWebhookSecret,
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bible Reading Library — Under Father's Wings As One</title>
+<script>(function(){var h=new Date().getHours();document.documentElement.dataset.theme=(h>=7&&h<18)?"light":"dark";})();</script>
 ${BIBLE_APP_CSS ? `<link rel="stylesheet" href="${esc(BIBLE_APP_CSS)}">` : ""}
 </head>
 <body>
@@ -154,7 +151,7 @@ ${BIBLE_APP_CSS ? `<link rel="stylesheet" href="${esc(BIBLE_APP_CSS)}">` : ""}
       <div>
         <div class="eyebrow">Under Father's Wings As One</div>
         <h1>Bible Reading Library</h1>
-        <p class="subtitle">Daily at ${esc(slotsLabel)} · ${esc(lastRunText)}</p>
+        <p class="subtitle">Bible Queue Manager</p>
       </div>
     </header>
     <section class="card"><div id="queue-track">Loading bookshelf…</div></section>
@@ -215,7 +212,6 @@ export async function handleBibleRoute(request, env, sameSecret) {
       renderHtml(state, formatLastRun(lastRaw), {
         hasRunKey: Boolean(env.RUN_KEY),
         hasBibleChat: Boolean(env.BIBLE_CHAT_ID),
-        hasWebhookSecret: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
         requiredCount: requiredReaders(env),
         slotsLabel,
       }),
@@ -251,36 +247,22 @@ export async function handleBibleRoute(request, env, sameSecret) {
     }
   }
 
-  if (action === "mark_read") {
+  if (action === "deliver") {
+    const logs = [];
     try {
-      const { state: saved, updated } = await markAwaitingRead(env);
-      return jsonResponse({
-        ok: true,
-        state: saved,
-        message: updated
-          ? "Marked current chapter read — next chapter will send at the next 5:30 PM ET slot."
-          : "No chapter is currently waiting on reactions.",
-      });
+      const origin = new URL(request.url).origin;
+      const result = await runBible(env, { dryRun: false, force: false, baseUrl: origin, log: (l) => logs.push(l) });
+      const state = await getBibleState(env);
+      const message = result.delivered
+        ? `Sent ${result.reference} (${result.version}) to Telegram — now tracking reactions on this chapter before moving on.`
+        : result.status === "already_delivered"
+          ? "Today's chapter was already delivered — nothing sent."
+          : result.status === "waiting_reactions"
+            ? `Still waiting on both reactions (${result.reacted}/${result.required} reacted) — nothing sent.`
+            : logs[logs.length - 1] || "Nothing to send right now.";
+      return jsonResponse({ ok: true, status: result.status, delivered: result.delivered, state, logs, message });
     } catch (err) {
-      return jsonResponse({ error: err.message || String(err) }, 500);
-    }
-  }
-
-  if (action === "setup_webhook") {
-    if (!env.TELEGRAM_WEBHOOK_SECRET) {
-      return jsonResponse({ error: "TELEGRAM_WEBHOOK_SECRET secret is not set on the Worker." }, 400);
-    }
-    try {
-      const webhookUrl = `${new URL(request.url).origin}/telegram-webhook`;
-      await setWebhook(env.TELEGRAM_BOT_TOKEN, webhookUrl, env.TELEGRAM_WEBHOOK_SECRET);
-      const info = await getWebhookInfo(env.TELEGRAM_BOT_TOKEN);
-      const allowed = Array.isArray(info?.allowed_updates) ? info.allowed_updates.join(", ") : "message_reaction";
-      return jsonResponse({
-        ok: true,
-        message: `Webhook active at ${info?.url || webhookUrl} (allowed_updates: ${allowed}).`,
-      });
-    } catch (err) {
-      return jsonResponse({ error: err.message || String(err) }, 500);
+      return jsonResponse({ error: err.message || String(err), logs }, 500);
     }
   }
 
@@ -308,7 +290,6 @@ export async function handleBibleRoute(request, env, sameSecret) {
       renderHtml(saved, formatLastRun(lastRaw), {
         hasRunKey: true,
         hasBibleChat: Boolean(env.BIBLE_CHAT_ID),
-        hasWebhookSecret: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
         requiredCount: requiredReaders(env),
         slotsLabel,
       }),

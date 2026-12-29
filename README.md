@@ -67,16 +67,22 @@ There are two halves:
 - **Isolated to one chat.** Posts only to the single `BIBLE_CHAT_ID` secret —
   completely separate from `TELEGRAM_CHAT_ID`, so family devotional groups
   never receive Bible chapters.
-- **3D Bible Library & queue picker (`/bible`).** Built with React and Motion
-  and served from the Worker's static assets (`/bible-app/*`): an Ivory & Oak
-  Reading Bookshelf above a fixed-width 4-row oak Bible bookcase (top 2 rows
-  Old Testament, bottom 2 rows New Testament) grouped into all 10 canonical
-  biblical divisions (Law, History, Poetry & Wisdom, Major/Minor Prophets,
-  Gospels, Church History, Pauline/General Epistles, Prophecy). Books are sized
-  proportionally by chapter count, leave empty slots behind when moved onto the
-  Reading Bookshelf, and can be clicked right back off the shelf. Supports 11
-  translations (default **NLT**, plus ESV, NKJV, KJV, NASB, CSB, AMP, MSG, BSB,
-  NET, LSB); writes and dry-run previews require `RUN_KEY`.
+- **3D Bible Library & queue picker (`/bible`).** Built with React, Motion,
+  and React Bits (`-JS-CSS`) and served from the Worker's static assets
+  (`/bible-app/*`): an Ivory & Oak Reading Bookshelf above a 4-row oak Bible
+  bookcase (top 2 rows Old Testament, bottom 2 rows New Testament) grouped
+  into all 10 canonical biblical divisions (Law, History, Poetry & Wisdom,
+  Major/Minor Prophets, Gospels, Church History, Pauline/General Epistles,
+  Prophecy). Books are sized proportionally by chapter count, leave empty
+  slots behind when moved onto the Reading Bookshelf, tuck upright smoothly on
+  submit, and can be clicked right back off the shelf. Features a calm
+  steeping-tea watercolor (`Grainient`) + window ray (`SideRays`) backdrop
+  that adapts automatically to each viewer's local clock (**Sunlight** light
+  mode at **7:00 AM**, **Moonlight** dark mode at **6:00 PM**, with a header
+  preview toggle). Supports 11 translations (default **NLT**, plus ESV, NKJV,
+  KJV, NASB, CSB, AMP, MSG, BSB, NET, LSB), **Preview Next Chapter**, and
+  **Send Today's Chapter** (all authenticated via the **Passcode** / `RUN_KEY`
+  secret).
 - **Full chapter text + `bible.com` link.** Fetches clean chapter JSON via the
   free `bolls.life` API (since `bible.com` returns HTTP 403 to non-browser
   fetches), formats verses into readable stanzas (auto-splitting long chapters
@@ -85,15 +91,17 @@ There are two halves:
 - **Posts at 17:30 Eastern (5:30 PM), DST-aware.** Shares the Worker's two UTC
   cron triggers with retries at `18:00` and `19:00` Eastern, running in
   separate invocations from the `06:00` devotional so neither competes for CPU.
+  Automatically follows and remembers Telegram's `migrate_to_chat_id` if the
+  group upgrades to a supergroup.
 - **Reaction-gated progression (`/telegram-webhook`).** After sending a
-  chapter, the Worker tracks unique emoji reactions (any emoji, hashed user
-  IDs) via a Telegram webhook subscribed *only* to `message_reaction` updates
-  (authenticated by `TELEGRAM_WEBHOOK_SECRET`). Until `BIBLE_REQUIRED_READERS`
-  (default `2`) distinct readers react, the bot stays completely quiet the next
+  chapter, the Worker tracks unique emoji reactions (any emoji on any part of
+  that chapter, stored as hashed user IDs) via a Telegram webhook subscribed
+  *only* to `message_reaction` updates (authenticated by
+  `TELEGRAM_WEBHOOK_SECRET`). Until `BIBLE_REQUIRED_READERS` (default `2`)
+  distinct readers react in Telegram, the bot stays completely quiet the next
   day and holds the next chapter; once both react, the next chapter sends on
-  the following day at 17:30 Eastern. `/bible` shows live read progress, a
-  manual **Mark as Read** override, and a one-click **Setup Reaction Webhook**
-  button.
+  the following day at 17:30 Eastern. `/bible` displays live read progress
+  with no manual bypass.
 
 | Doc | For |
 |---|---|

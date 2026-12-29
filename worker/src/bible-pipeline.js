@@ -24,6 +24,7 @@ export const DEFAULT_REQUIRED_READERS = 2;
 
 export const BIBLE_STATE_KEY = "bible:state";
 export const BIBLE_LAST_RUN_KEY = "bible:last-run";
+export const BIBLE_CHAT_MIGRATION_KEY = "bible:chat-migration";
 export const bibleDeliveredKey = (date) => `bible:delivered:${date}`;
 
 export function requiredReaders(env) {
@@ -207,7 +208,7 @@ export async function recordReactionUpdate(env, update) {
   const rx = update?.message_reaction;
   if (!rx || typeof rx !== "object") return { handled: false, reason: "not_reaction" };
 
-  const targetChat = bibleChatId(env);
+  const { chatId: targetChat } = await resolveBibleChatId(env);
   if (!targetChat || String(rx.chat?.id ?? "") !== targetChat) {
     return { handled: false, reason: "other_chat" };
   }
@@ -294,6 +295,50 @@ export function bibleChatId(env) {
 }
 
 /**
+ * Resolve the effective Bible chat id, following any saved Telegram
+ * group -> supergroup migration tied to the current BIBLE_CHAT_ID secret.
+ */
+export async function resolveBibleChatId(env) {
+  const raw = bibleChatId(env);
+  if (!raw) return { chatId: null, migrated: false };
+  if (!env.STATE) return { chatId: raw, migrated: false };
+
+  const stored = await env.STATE.get(BIBLE_CHAT_MIGRATION_KEY);
+  if (!stored) return { chatId: raw, migrated: false };
+  try {
+    const rec = JSON.parse(stored);
+    const expectedHash = await sha256Hex(raw, 16);
+    if (rec?.fromHash === expectedHash && typeof rec.to === "string" && CHAT_ID.test(rec.to)) {
+      return { chatId: rec.to, migrated: rec.to !== raw };
+    }
+  } catch {
+    // Ignore malformed migration entry and fall back to configured secret.
+  }
+  return { chatId: raw, migrated: false };
+}
+
+async function persistBibleChatMigration(env, rawChatId, migratedChatId) {
+  if (!env.STATE || !rawChatId || !CHAT_ID.test(String(migratedChatId))) return;
+  const fromHash = await sha256Hex(rawChatId, 16);
+  await env.STATE.put(
+    BIBLE_CHAT_MIGRATION_KEY,
+    JSON.stringify({ fromHash, to: String(migratedChatId), at: new Date().toISOString() }),
+  );
+}
+
+async function withChatMigration(env, rawChatId, chatId, fn, log) {
+  try {
+    return await fn(chatId);
+  } catch (err) {
+    const migrated = err?.migrateToChatId;
+    if (!migrated || migrated === chatId || !CHAT_ID.test(migrated)) throw err;
+    await persistBibleChatMigration(env, rawChatId, migrated);
+    if (log) log("bible: group chat was upgraded to a supergroup; saved migrated chat id and retrying");
+    return await fn(migrated);
+  }
+}
+
+/**
  * Run the daily Bible reading job once.
  *
  * Options:
@@ -320,11 +365,12 @@ export async function runBible(
 
   if (!env.STATE) throw new ConfigError("The STATE KV namespace is not bound to the Worker.");
 
-  const chatId = bibleChatId(env);
-  if (!chatId) {
+  const rawChatId = bibleChatId(env);
+  if (!rawChatId) {
     log("bible: BIBLE_CHAT_ID is not set; skipping");
     return { status: "unconfigured", date: today, delivered: false, previews: [] };
   }
+  const { chatId } = await resolveBibleChatId(env);
   if (!env.TELEGRAM_BOT_TOKEN && !dryRun) {
     throw new ConfigError("TELEGRAM_BOT_TOKEN is not set on the Worker.");
   }
@@ -398,7 +444,13 @@ export async function runBible(
       };
     }
 
-    await post(env.TELEGRAM_BOT_TOKEN, chatId, body, title);
+    await withChatMigration(
+      env,
+      rawChatId,
+      chatId,
+      (target) => post(env.TELEGRAM_BOT_TOKEN, target, body, title),
+      log,
+    );
     state.emptyNotified = true;
     state.awaiting = null;
     await saveBibleState(env, state);
@@ -421,7 +473,9 @@ export async function runBible(
   // 4. Preview or deliver.
   if (dryRun) {
     const messages = messagesFor(passage.text, passage.title);
-    const kind = env.TELEGRAM_BOT_TOKEN ? await reach(env.TELEGRAM_BOT_TOKEN, chatId) : null;
+    const kind = env.TELEGRAM_BOT_TOKEN
+      ? await withChatMigration(env, rawChatId, chatId, (target) => reach(env.TELEGRAM_BOT_TOKEN, target), log)
+      : null;
     log(
       `bible: would post ${messages.length} message(s) for ${passage.reference} (${passage.version.code})` +
         (kind ? `; bot can reach this ${kind}` : "; bot token not set, Telegram not checked"),
@@ -436,7 +490,13 @@ export async function runBible(
     };
   }
 
-  const { count, messageIds } = await postWithIds(env.TELEGRAM_BOT_TOKEN, chatId, passage.text, passage.title);
+  const { count, messageIds } = await withChatMigration(
+    env,
+    rawChatId,
+    chatId,
+    (target) => postWithIds(env.TELEGRAM_BOT_TOKEN, target, passage.text, passage.title),
+    log,
+  );
   await env.STATE.put(
     bibleDeliveredKey(today),
     JSON.stringify({

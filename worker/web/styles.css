@@ -42,15 +42,46 @@ html, body { margin: 0; padding: 0; }
 
 body {
   font: 15px/1.5 var(--font-sans);
-  background:
-    radial-gradient(ellipse at 20% 0%, rgba(255, 253, 246, 0.92), transparent 56%),
-    radial-gradient(ellipse at 85% 12%, rgba(226, 195, 151, 0.24), transparent 50%),
-    var(--ivory);
+  background: var(--ivory);
   color: var(--ink);
   min-height: 100vh;
+  transition: background-color 0.6s ease, color 0.45s ease;
+}
+
+/* =====================================================================
+   CALM TEA-SESSION ATMOSPHERE (Grainient + SideRays)
+   ===================================================================== */
+.tea-atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.tea-grainient {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tea-window-rays {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  mix-blend-mode: screen;
+  transition: opacity 0.7s ease;
+}
+.tea-atmosphere.is-day .tea-window-rays {
+  filter: saturate(1.12);
+}
+.tea-atmosphere.is-night .tea-window-rays {
+  filter: saturate(0.95);
 }
 
 .wrap {
+  position: relative;
+  z-index: 2;
   max-width: 1180px;
   margin: 0 auto;
   padding: 24px 16px 48px;
@@ -81,6 +112,9 @@ h1 {
   letter-spacing: -0.01em;
   color: var(--ink);
 }
+h1 p {
+  margin: 0;
+}
 .subtitle {
   margin: 5px 0 0;
   color: var(--ink-muted);
@@ -88,7 +122,9 @@ h1 {
 }
 .nav-links {
   display: flex;
-  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 14px;
   font-size: 0.88rem;
 }
 .nav-links a {
@@ -98,6 +134,31 @@ h1 {
   padding-bottom: 1px;
 }
 .nav-links a:hover { color: var(--ink); border-bottom-color: var(--brass); }
+
+.theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--linen);
+  color: var(--ink);
+  font: 600 0.78rem/1.2 var(--font-sans);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(42, 26, 10, 0.08);
+  transition: background 0.2s, border-color 0.2s, transform 0.14s;
+}
+.theme-pill:hover {
+  border-color: var(--brass);
+  transform: translateY(-1px);
+}
+.theme-pill-icon {
+  color: var(--brass);
+  font-size: 0.9rem;
+  line-height: 1;
+}
 
 .card {
   background: var(--linen);
@@ -268,11 +329,11 @@ h1 {
   flex-direction: row;
   align-items: flex-end;
   gap: 5px;
-  min-height: calc(194 * var(--fit, 1px) + 32px);
+  min-height: calc(194 * var(--fit, 1px) + 38px);
   overflow-x: auto;
   overflow-y: hidden;
   scroll-behavior: smooth;
-  padding: 28px 10px 0;
+  padding: 34px 10px 0;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 245, 228, 0.45) transparent;
   -webkit-overflow-scrolling: touch;
@@ -488,6 +549,7 @@ h1 {
   user-select: none;
   transform-style: preserve-3d;
   transform-origin: bottom center;
+  will-change: transform;
   outline: none;
 }
 .shelf-book-3d:hover { z-index: 8; }
@@ -495,9 +557,8 @@ h1 {
   box-shadow: 0 0 0 2.5px #f9e6b3, 0 6px 14px rgba(24, 14, 6, 0.5);
 }
 
-.shelf-book-3d.is-pending {
-  margin-left: 10px;
-  transform-origin: bottom right;
+.shelf-book-3d.is-settling .book-face-spine {
+  animation: return-shimmer 520ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shelf-book-3d.just-returned .book-face-spine {
@@ -866,4 +927,270 @@ select:focus, input[type="password"]:focus {
   white-space: pre-wrap;
   font-size: 0.82rem;
   color: var(--ink-muted);
+}
+
+/* =====================================================================
+   REACT BITS — IVORY & OAK THEME INTEGRATION
+   ===================================================================== */
+.spotlight-card.library-spotlight-card {
+  padding: 18px;
+  border-radius: var(--radius);
+  background-color: rgba(255, 253, 248, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition: background-color 0.55s ease, border-color 0.45s ease, box-shadow 0.45s ease;
+}
+.spotlight-card.library-spotlight-card.has-dropdown {
+  overflow: visible;
+  z-index: 15;
+}
+.spotlight-card.library-spotlight-card .spotlight-card__border {
+  display: none;
+}
+.spotlight-card.library-spotlight-card .bookshelf-cabinet,
+.spotlight-card.library-spotlight-card .grand-bookcase {
+  position: relative;
+  z-index: 2;
+}
+@media (max-width: 640px) {
+  .spotlight-card.library-spotlight-card {
+    padding: 14px;
+  }
+}
+
+.library-glide-select {
+  display: block;
+  width: 100%;
+}
+.library-glide-select .glide-select__trigger {
+  width: 100%;
+  height: 41px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 2px rgba(62, 42, 20, 0.06);
+  font-size: 0.94rem;
+  font-weight: 500;
+}
+.library-glide-select .glide-select__menu {
+  z-index: 60;
+  width: 100%;
+  max-height: 290px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 30px -8px rgba(42, 26, 10, 0.28), 0 2px 6px rgba(42, 26, 10, 0.1);
+}
+.library-glide-select .glide-select__tag {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.library-fold-send {
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.library-fold-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pill-counter-chunk,
+.counter-phrase,
+.queue-summary-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.gate-text-inline {
+  display: inline;
+  line-height: 1.45;
+}
+.gate-counter-group {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.testament-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.counter {
+  vertical-align: baseline;
+}
+
+.warm-tooltip__box {
+  border: 1px solid rgba(226, 193, 132, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 224, 0.12),
+    0 10px 24px -6px rgba(24, 14, 6, 0.45);
+}
+.warm-tooltip__kbd {
+  background: rgba(244, 219, 166, 0.16);
+  color: #f3d79b;
+  box-shadow: inset 0 0 0 1px rgba(244, 219, 166, 0.25);
+}
+
+/* Keep book triggers flush with oak shelf base inside WarmTooltip wrapper */
+.section-books .warm-tooltip__trigger,
+.queue-track .warm-tooltip__trigger {
+  display: inline-flex;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+.section-books .warm-tooltip__trigger:hover,
+.queue-track .warm-tooltip__trigger:hover {
+  z-index: 12;
+}
+
+/* =====================================================================
+   EVENING MOONLIGHT & TEA DARK MODE (6:00 PM – 7:00 AM LOCAL TIME)
+   ===================================================================== */
+:root[data-theme="dark"] {
+  --ivory: #14100d;
+  --ivory-deep: #1e1712;
+  --linen: rgba(31, 24, 18, 0.84);
+  --linen-soft: rgba(42, 33, 25, 0.88);
+  --ink: #f4ebdc;
+  --ink-muted: #c2b29b;
+  --ink-soft: #96856e;
+  --border: rgba(214, 179, 126, 0.22);
+  --border-strong: rgba(214, 179, 126, 0.36);
+
+  /* Smoked walnut-oak woodwork */
+  --oak-light: #7c5c3c;
+  --oak-mid: #5e432a;
+  --oak-warm: #4a331e;
+  --oak-deep: #2e1f12;
+  --oak-recess-top: #261a10;
+  --oak-recess-mid: #3a291a;
+  --oak-recess-bot: #2d1f13;
+
+  --accent: #3d6d57;
+  --accent-soft: rgba(74, 134, 106, 0.24);
+  --accent-ink: #faf6ee;
+  --brass: #e0b363;
+  --brass-soft: rgba(224, 179, 99, 0.16);
+  --danger: #e98f84;
+
+  --shadow-card: 0 12px 32px rgba(5, 3, 2, 0.45), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="dark"] .spotlight-card.library-spotlight-card {
+  background-color: rgba(29, 22, 16, 0.82);
+}
+
+:root[data-theme="dark"] .pill-accent {
+  color: #9ad3b7;
+  border-color: rgba(154, 211, 183, 0.28);
+}
+
+:root[data-theme="dark"] .pill-pending {
+  color: #f0ca82;
+  border-color: rgba(224, 179, 99, 0.34);
+}
+
+:root[data-theme="dark"] .gate-bar.is-waiting {
+  color: #f2d59b;
+  border-color: rgba(224, 179, 99, 0.36);
+}
+
+:root[data-theme="dark"] .gate-bar.is-ready {
+  color: #b5e4cc;
+  border-color: rgba(114, 186, 152, 0.36);
+}
+
+:root[data-theme="dark"] .bookshelf-cabinet,
+:root[data-theme="dark"] .grand-bookcase {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 226, 180, 0.03) 0px,
+      rgba(255, 226, 180, 0.03) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, #5d432b 0%, #442f1d 100%);
+  border-color: #362415;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 228, 186, 0.22),
+    0 14px 30px -12px rgba(0, 0, 0, 0.72);
+}
+
+:root[data-theme="dark"] .shelf-lamp-glow {
+  background: radial-gradient(ellipse 74% 58% at 50% -4%, rgba(215, 228, 250, 0.14), transparent 72%);
+}
+
+:root[data-theme="dark"] .oak-plank {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 226, 180, 0.04) 0px,
+      rgba(255, 226, 180, 0.04) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    linear-gradient(180deg, #755638 0%, #5c4128 18%, #47311d 78%, #322113 100%);
+  border-top-color: rgba(255, 232, 196, 0.28);
+}
+
+:root[data-theme="dark"] .testament-banner {
+  background: linear-gradient(180deg, #543c26 0%, #422e1c 100%);
+  border-bottom-color: rgba(10, 6, 2, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 196, 0.16);
+}
+
+:root[data-theme="dark"] .section-plaque {
+  background: linear-gradient(180deg, #7a5f32 0%, #58411f 100%);
+  color: #f9ebc9;
+  border-color: rgba(244, 210, 138, 0.35);
+}
+
+:root[data-theme="dark"] .rail-btn,
+:root[data-theme="dark"] .btn-secondary {
+  background: linear-gradient(180deg, #32261c, #261c14);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+:root[data-theme="dark"] .rail-btn:hover:not(:disabled),
+:root[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background: #3d2e22;
+}
+
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] input[type="password"] {
+  background: #231a13;
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+:root[data-theme="dark"] .library-glide-select .glide-select__tag {
+  background: rgba(76, 124, 102, 0.28);
+  color: #9ad3b7;
+}
+
+:root[data-theme="dark"] .banner-warn {
+  color: #f2d59b;
+}
+
+:root[data-theme="dark"] .banner-ok {
+  color: #b5e4cc;
+}
+
+:root[data-theme="dark"] .banner-err {
+  background: rgba(166, 52, 41, 0.2);
+  color: #f4aba2;
+}
+
+:root[data-theme="dark"] .preview-log {
+  background: rgba(18, 13, 10, 0.72);
+}
+
+:root[data-theme="dark"] .link-btn {
+  color: #9ad3b7;
 }
